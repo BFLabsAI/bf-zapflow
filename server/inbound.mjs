@@ -33,6 +33,10 @@ export const AUTO_REPLY_DEFAULTS = {
     days: [1, 2, 3, 4, 5],
     text: 'Oi, {nome}! Nosso horário é de seg a sex, 08h às 18h. Deixa sua mensagem que respondemos assim que abrir. 🙏',
   },
+  // Modelo do botão "Follow-up" da conversa. Com chave de IA, ele serve de base para a IA escrever.
+  followup: {
+    text: 'Oi, {nome}! Lembrei do que conversamos sobre {assunto}. Consegui separar um horário rápido essa semana para te mostrar como resolvemos isso. Faz sentido para você?',
+  },
   keywords: [
     { id: 'kw_preco', words: 'preço, valor, quanto custa', reply: 'Oi, {nome}! Já te passo os valores. Qual produto/serviço você quer saber?', enabled: true },
   ],
@@ -45,6 +49,7 @@ export function getAutoReplyConfig() {
     ...cur,
     welcome: { ...AUTO_REPLY_DEFAULTS.welcome, ...(cur.welcome || {}) },
     away: { ...AUTO_REPLY_DEFAULTS.away, ...(cur.away || {}) },
+    followup: { ...AUTO_REPLY_DEFAULTS.followup, ...(cur.followup || {}) },
     keywords: Array.isArray(cur.keywords) ? cur.keywords : AUTO_REPLY_DEFAULTS.keywords,
   };
 }
@@ -59,6 +64,7 @@ export function saveAutoReplyConfig(input = {}) {
     aiDebounceSec: Math.max(0, Math.min(60, Number(input.aiDebounceSec ?? base.aiDebounceSec) || 0)),
     welcome: { ...base.welcome, ...(input.welcome || {}) },
     away: { ...base.away, ...(input.away || {}) },
+    followup: { text: String(input.followup?.text ?? base.followup.text).trim() || AUTO_REPLY_DEFAULTS.followup.text },
     keywords: (Array.isArray(input.keywords) ? input.keywords : base.keywords)
       .map((k) => ({
         id: k.id || uid('kw'),
@@ -196,7 +202,7 @@ async function replyWithAi(contactId, text, send) {
   // Atendente assumiu durante a espera: a IA não responde por cima dele.
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   if (isAutomationPaused(contact)) return null;
-  const reply = await processIncomingMessage(contactId, pendingClientText(contactId) || text); // já salva a mensagem da IA
+  const reply = await processIncomingMessage(contactId, pendingClientText(contactId) || text, { live: true }); // já salva a mensagem da IA
   if (reply?.replyText) recordSendResult(reply.messageId, await sendSafely(send, reply.replyText));
   return reply;
 }

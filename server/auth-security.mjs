@@ -345,14 +345,17 @@ const PUBLIC_API_PATHS = new Set([
 ]);
 
 export function requireAuthMiddleware(req, res, next) {
-  if (!req.path.startsWith('/api/')) return next();
-  if (PUBLIC_API_PATHS.has(req.path)) return next();
+  // As rotas do Express não diferenciam maiúsculas: /API/bootstrap cai em /api/bootstrap.
+  // O filtro precisa enxergar o caminho do mesmo jeito, senão /API/... passa sem login.
+  const path = req.path.toLowerCase();
+  if (!path.startsWith('/api/')) return next();
+  if (PUBLIC_API_PATHS.has(path)) return next();
 
   // Check API rate limit on all API requests
   return apiRateLimiter(req, res, () => {
     // 1) Bearer API Key / MCP token (stateless, no CSRF needed) — só na API pública /api/v1.
     // Antes valia em toda a /api: um token de integração vazado virava acesso de admin.
-    if (req.path.startsWith('/api/v1/') && verifyBearerToken(req)) {
+    if (path.startsWith('/api/v1/') && verifyBearerToken(req)) {
       req.authType = 'bearer';
       return next();
     }
