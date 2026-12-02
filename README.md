@@ -41,15 +41,32 @@ O ZapFlow é grátis. O pedágio não custa nada, só faz isso aqui antes de ins
 
 ## Instalação rápida
 
+**Mac ou Linux:**
+
 ```bash
 git clone https://github.com/matheusmongarde/zapflow.git
 cd zapflow
-npm install
-npm run build
+./instalar.sh
 npm start
 ```
 
-Abra <http://127.0.0.1:4180> e siga o onboarding. Detalhes em [Instalação e execução](#instalação-e-execução).
+**Windows (PowerShell):**
+
+```powershell
+git clone https://github.com/matheusmongarde/zapflow.git
+cd zapflow
+powershell -ExecutionPolicy Bypass -File instalar.ps1
+npm start
+```
+
+Abra <http://127.0.0.1:4180> e siga o onboarding.
+
+O instalador confere o Node.js antes de tudo: se não tiver, instala; se for antigo, atualiza. Se algo der errado, ele diz o que foi e como resolver. Prefere Docker? Veja [Docker e Dokploy](#docker-e-dokploy).
+
+## Atualizações
+
+- **02/12/2026 · Docker e Dokploy.** O ZapFlow agora sobe com um comando no Docker, ou direto do GitHub no Dokploy, com os dados num volume. A ideia e a primeira versão vieram do [@Isaaccelso](https://github.com/Isaaccelso) no [PR #1](https://github.com/matheusmongarde/zapflow/pull/1). Valeu, Isaac!
+- **02/12/2026 · Instalador.** `instalar.sh` (Mac/Linux) e `instalar.ps1` (Windows) instalam ou atualizam o Node.js sozinhos. E o `npm install` agora avisa com clareza quando o Node é antigo demais.
 
 ## Sobre
 
@@ -125,21 +142,48 @@ O financeiro separa valores recebidos, faturados, em aberto e despesas pagas. O 
 
 ## Requisitos
 
-- Node.js 20 ou superior.
-- npm.
+- Node.js 22.13 ou superior (recomendado: a versão LTS). O `instalar.sh` / `instalar.ps1` cuida disso para você.
+- npm (vem junto com o Node).
 - Para usar integrações externas, as credenciais e contas correspondentes configuradas em **Configurações → Conexões**.
 
 ## Instalação e execução
 
+Com o instalador (confere e atualiza o Node, instala as dependências e gera a interface):
+
 ```bash
 git clone https://github.com/matheusmongarde/zapflow.git
 cd zapflow
-npm install
+./instalar.sh        # no Windows: powershell -ExecutionPolicy Bypass -File instalar.ps1
+npm start
+```
+
+Ou na mão, se você já tem o Node 22.13+:
+
+```bash
+npm ci
 npm run build
 npm start
 ```
 
-Abra <http://127.0.0.1:4180>.
+Abra <http://127.0.0.1:4180>. Se o Node for antigo, o `npm ci` para e explica como atualizar.
+
+### Docker e Dokploy
+
+O repositório tem um `Dockerfile` (contribuição do [@Isaaccelso](https://github.com/Isaaccelso)). A imagem é montada e testada automaticamente no GitHub a cada atualização.
+
+```bash
+docker build -t zapflow .
+docker run -d --name zapflow --restart unless-stopped -p 4180:4180 -v zapflow-data:/app/data zapflow
+```
+
+Abra <http://127.0.0.1:4180>. Para parar e iniciar de novo: `docker stop zapflow` e `docker start zapflow`. Os dados continuam no volume `zapflow-data`.
+
+**No Dokploy:** crie um serviço do tipo **Application**, escolha **GitHub** como fonte e informe `https://github.com/matheusmongarde/zapflow`. O Dokploy acha o `Dockerfile` sozinho. Coloque a porta do container `4180`, ligue um domínio com HTTPS pelo proxy da plataforma e adicione um volume persistente com destino **`/app/data`**.
+
+- **`/app/data` é obrigatório:** é ali que ficam o banco (`crm.sqlite`), a chave de criptografia, a sessão do WhatsApp, configurações, uploads e áudios. Sem o volume, tudo some a cada deploy.
+- **Crie sua conta logo depois do deploy.** Até existir a conta admin, quem abrir a URL primeiro consegue criá-la.
+- O container roda sem root (usuário `node`, UID 1000). Em bind mount, dê permissão de escrita para esse UID. Não monte volume em `/app` nem em `/app/server`.
+- Faça backup de `/app/data` antes de atualizar. Para atualizar, faça o redeploy mantendo o mesmo volume.
 
 O servidor usa `HOST=0.0.0.0` por padrão e a porta `4180`. Para alterar:
 
