@@ -65,6 +65,7 @@ O instalador confere o Node.js antes de tudo: se não tiver, instala; se for ant
 
 ## Atualizações
 
+- **02/12/2026 · Atendimento mais humano.** A IA espera o cliente terminar de mandar mensagens seguidas e responde a sequência inteira de uma vez. Quando você responde (pelo ZapFlow, com Pix ou direto do celular), a IA pausa naquele contato; o botão **Pausar IA / Devolver para IA** fica no topo da conversa. Respostas automáticas saem com "digitando..." e uma de cada vez por contato. Áudio (com transcrição, se configurada em Conexões → Transcrição), foto e documento recebidos entram na conversa. Conversas usáveis no celular, telas carregadas sob demanda e fontes servidas pelo próprio ZapFlow. Ideias do [@WalissonVinicius](https://github.com/WalissonVinicius).
 - **02/12/2026 · Auditoria de bugs e segurança.** Webhook do WhatsApp com token (⚠️ quem usa gateway precisa trocar a URL, veja [WhatsApp](#whatsapp)), token de integração que só vale na `/api/v1`, CORS só da própria origem, XSS na Consulta, Pix com txid único e chave normalizada, pagamento acima do saldo bloqueado, estoque certo ao mudar quantidade ou reabrir pedido, "hoje" e agenda no fuso configurado, mensagem repetida ignorada, QR que reconecta sozinho ao reiniciar, WAHA recebendo mensagens, resposta que não saiu marcada como "não enviada" e `npm test` rodando no GitHub. Os achados vieram da auditoria do [@WalissonVinicius](https://github.com/WalissonVinicius) (PRs #2 a #41). Valeu, Walisson!
 - **02/12/2026 · Rodando no servidor.** Botões de copiar (Pix, links, redirect do Google) agora funcionam mesmo abrindo por `http://IP:4180`, o microfone explica quando falta HTTPS, o limite de login não é mais driblado com cabeçalho falso e a imagem Docker importa relatório em PDF. Veja [Num servidor (VPS), use um domínio com HTTPS](#num-servidor-vps-use-um-domínio-com-https).
 - **02/12/2026 · Docker e Dokploy.** O ZapFlow agora sobe com um comando no Docker, ou direto do GitHub no Dokploy, com os dados num volume. A ideia e a primeira versão vieram do [@Isaaccelso](https://github.com/Isaaccelso) no [PR #1](https://github.com/matheusmongarde/zapflow/pull/1). Valeu, Isaac!
@@ -112,6 +113,8 @@ No **Inbox**, o botão do robô 🤖 abre o painel de respostas automáticas. To
 2. **Fora do horário** — avisa quando chega fora do expediente configurado (horário de Brasília), no máximo uma vez a cada N minutos por contato.
 3. **Boas-vindas** — primeira mensagem de um contato novo.
 4. **IA** — se nenhuma regra bloqueou, o agente de IA responde (precisa da chave BYOK).
+
+A IA espera o cliente ficar alguns segundos sem mandar nada (padrão: 8) e responde tudo de uma vez. Quando um atendente responde, regras e IA pausam naquele contato (padrão: 12 horas). As duas coisas se ajustam no mesmo painel. Mensagens que você manda pelo celular entram na conversa só para quem já é contato do CRM: conversa pessoal não vira lead.
 
 Use `{nome}` no texto para o primeiro nome do cliente. As respostas aparecem na conversa com a etiqueta **Resposta automática**; as da IA, com a etiqueta **IA**. API: `GET/POST /api/settings/auto-reply` e `POST /api/settings/auto-reply/test`.
 
