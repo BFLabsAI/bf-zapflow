@@ -1,7 +1,7 @@
 /**
  * ZapFlow Financeiro 3.0 — Rotas HTTP (/api/finance/v3/*)
  */
-import { db, getSetting, uid } from './db.mjs';
+import { db, getSetting, localDate, uid } from './db.mjs';
 import { generatePixCharge } from './pix.mjs';
 import {
   fromCents,
@@ -220,11 +220,13 @@ export function registerFinanceV3Routes(app) {
     if (!key) return res.status(400).json({ ok: false, error: 'Configure sua chave Pix primeiro.' });
     if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ ok: false, error: 'Informe um valor maior que zero.' });
 
+    const id = uid('pixc');
     const pix = await generatePixCharge({
       key,
       merchantName: pixCfg.merchantName || 'ZAPFLOW',
       city: pixCfg.city || 'SAO PAULO',
       amount,
+      txid: id, // o mesmo id da cobrança, sem "_": dá para achar no extrato
       description: b.description || 'Cobrança ZapFlow',
     });
     if (!pix.ok) return res.status(400).json(pix);
@@ -241,7 +243,7 @@ export function registerFinanceV3Routes(app) {
           category_id: 'cat_sales',
           category_name: 'Vendas & Pedidos',
           amount_cents: amountCents,
-          due_date: b.due_date || now.slice(0, 10),
+          due_date: b.due_date || localDate(),
           contact_id: b.contact_id || null,
           order_id: b.order_id || null,
           origin_type: 'pix',
@@ -252,11 +254,10 @@ export function registerFinanceV3Routes(app) {
       entryId = created.entries[0]?.id || null;
     }
 
-    const id = uid('pixc');
     db.prepare(
       `INSERT INTO fin_pix_charges (id, entry_id, order_id, contact_id, amount_cents, paid_cents, pix_key, br_code, txid, description, status, due_date, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'qr_generated', ?, ?, ?)`
-    ).run(id, entryId, b.order_id || null, b.contact_id || null, amountCents, key, pix.brCode, pix.txid || '', pix.description || '', b.due_date || now.slice(0, 10), now, now);
+    ).run(id, entryId, b.order_id || null, b.contact_id || null, amountCents, key, pix.brCode, pix.txid || '', pix.description || '', b.due_date || localDate(), now, now);
 
     logFinanceAudit('pix_charge', id, 'qr_generated', { actor: 'owner', after: { amountCents, entryId } });
     res.status(201).json({
@@ -270,13 +271,19 @@ export function registerFinanceV3Routes(app) {
     const ch = db.prepare('SELECT * FROM fin_pix_charges WHERE id = ?').get(req.params.id);
     if (!ch) return res.status(404).json({ ok: false, error: 'Cobrança Pix não encontrada.' });
     const b = req.body || {};
-    const payCents = b.amount !== undefined && b.amount !== '' ? toCents(b.amount) : Math.max(0, Number(ch.amount_cents) - Number(ch.paid_cents));
-    if (payCents <= 0) return res.status(400).json({ ok: false, error: 'Cobrança já liquidada ou valor inválido.' });
+    const remaining = Math.max(0, Number(ch.amount_cents) - Number(ch.paid_cents));
+    if (remaining === 0) return res.status(400).json({ ok: false, error: 'Cobrança já liquidada.' });
+    const payCents = b.amount !== undefined && b.amount !== '' ? toCents(b.amount) : remaining;
+    if (!(payCents > 0)) return res.status(400).json({ ok: false, error: 'Valor de confirmação inválido.' });
+    if (payCents > remaining) {
+      return res.status(400).json({ ok: false, error: `Valor (R$ ${fromCents(payCents).toFixed(2)}) maior que o saldo da cobrança (R$ ${fromCents(remaining).toFixed(2)}).` });
+    }
 
     const now = new Date().toISOString();
     const nextPaid = Number(ch.paid_cents) + payCents;
     const nextStatus = nextPaid >= Number(ch.amount_cents) ? 'confirmed' : 'partial';
 
+    // Sem o pagamento no lançamento, a cobrança não pode virar "confirmada": o caixa ficaria errado.
     if (ch.entry_id) {
       try {
         registerEntryPayment(ch.entry_id, {
@@ -285,7 +292,9 @@ export function registerFinanceV3Routes(app) {
           note: b.note || 'Confirmação manual auditável de Pix',
           actor: 'owner',
         });
-      } catch {}
+      } catch (err) {
+        return res.status(409).json({ ok: false, error: `Não foi possível registrar o pagamento no lançamento: ${err.message}` });
+      }
     }
 
     db.prepare('UPDATE fin_pix_charges SET paid_cents = ?, status = ?, confirmed_at = ?, confirmation_source = ?, updated_at = ? WHERE id = ?').run(

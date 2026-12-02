@@ -17846,6 +17846,7 @@ html[data-theme='dark'] .auth-error {
   line-height: 1;
 }
 .wa-chat .msg-foot .wa-check { color: var(--wa-check); }
+.msg-foot .msg-nao-enviada { display: inline-flex; align-items: center; gap: 3px; color: var(--erro); font-weight: 600; }
 .wa-chat .balao .wa-link { color: var(--wa-link); text-decoration: underline; word-break: break-all; }
 
 .wa-selo {

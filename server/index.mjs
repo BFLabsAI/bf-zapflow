@@ -3,13 +3,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { db, getSetting, setSetting, uid } from './db.mjs';
+import { db, getSetting, localDate, setSetting, uid } from './db.mjs';
 import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply } from './inbound.mjs';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
   requireAuthMiddleware,
   registerAuthRoutes,
+  mcpRateLimiter,
 } from './auth-security.mjs';
 import {
   callBYOK,
@@ -21,11 +22,12 @@ import {
   generateProposalForContact,
 } from './ai.mjs';
 import { NICHE_PACKS, queryDataJudProcess, auditLeadWebsite, runNutriAssessment } from './packs.mjs';
-import { connectWhatsApp, disconnectWhatsApp, sendWhatsAppAudio } from './baileys.mjs';
+import { connectWhatsApp, disconnectWhatsApp, resumeSavedSession, sendWhatsAppAudio } from './baileys.mjs';
 import {
   sendWhatsAppTextUnified as sendWhatsAppText,
   getWhatsAppStatusUnified as getWhatsAppStatus,
   registerWhatsAppWebhookRoutes,
+  getActiveWhatsAppProvider,
 } from './whatsapp-dispatcher.mjs';
 import { handleMcpRequest, MCP_TOOLS } from './mcp.mjs';
 import { generatePixCharge } from './pix.mjs';
@@ -73,7 +75,7 @@ const MEDIA_DIR = path.resolve(__dirname, '..', 'data', 'media');
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 
 // --- MCP Endpoint (JSON-RPC 2.0 + Bearer token) ---
-app.post('/mcp', handleMcpRequest);
+app.post('/mcp', mcpRateLimiter, handleMcpRequest);
 app.get('/api/mcp/info', (_req, res) => {
   res.json({
     endpoint: `http://127.0.0.1:${PORT}/mcp`,
@@ -159,13 +161,13 @@ app.get('/api/kanban/history', (req, res) => {
 });
 
 function computeDailyClose() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDate();
   const fin1d = computeFinancialOverview({ days: 1 });
   const fin30d = computeFinancialOverview({ days: 30 });
   const allOrders = db.prepare("SELECT * FROM orders WHERE op_stage != 'cancelado' ORDER BY created_at DESC").all();
-  const todayOrders = allOrders.filter((o) => String(o.created_at || '').startsWith(today));
+  const todayOrders = allOrders.filter((o) => o.created_at && localDate(o.created_at) === today);
   const allExpenses = db.prepare('SELECT * FROM expenses ORDER BY created_at DESC').all();
-  const todayExpenses = allExpenses.filter((e) => String(e.created_at || '').startsWith(today));
+  const todayExpenses = allExpenses.filter((e) => e.created_at && localDate(e.created_at) === today);
 
   // Alinhado com Financeiro 3.0: diferencia caixa efetivo de competência/faturamento
   const totalSales = Number(fin1d.summary?.billedBrl ?? 0);
@@ -354,8 +356,8 @@ app.post('/api/whatsapp/connect', async (_req, res) => res.json(await connectWha
 app.post('/api/whatsapp/disconnect', async (req, res) => res.json(await disconnectWhatsApp(Boolean(req.body?.wipe))));
 
 registerWhatsAppWebhookRoutes(app, {
-  onIncomingMessage: ({ phone, name, text }) =>
-    handleInboundMessage({ phone, name, text, send: (reply) => sendWhatsAppText(phone, reply) }),
+  onIncomingMessage: ({ phone, name, text, waId }) =>
+    handleInboundMessage({ phone, name, text, waId, send: (reply) => sendWhatsAppText(phone, reply) }),
 });
 
 // --- Resposta automática por regras ---
@@ -851,7 +853,7 @@ app.post('/api/custom-tools/:id/test', async (req, res) => {
       opts.body = bodyTemplate.replaceAll('{{input}}', param);
       if (!headers['Content-Type']) headers['Content-Type'] = 'application/json';
     }
-    const r = await fetch(finalUrl, opts);
+    const r = await fetch(finalUrl, opts); // URL configurada pelo admin: pode ser um serviço local (n8n etc.)
     const ms = Date.now() - started;
     const contentType = r.headers.get('content-type') || '';
     if (tool.expectBinary) {
@@ -1355,6 +1357,9 @@ app.post('/api/orders', (req, res) => {
   let prod = product_id ? db.prepare('SELECT * FROM products WHERE id = ?').get(product_id) : null;
   const finalItem = item_name || prod?.name || 'Pedido';
   const finalAmount = total_amount !== undefined && total_amount !== '' ? Number(total_amount) : (prod ? Number(prod.price) * qty : 0);
+  if (!Number.isFinite(finalAmount) || finalAmount < 0) {
+    return res.status(400).json({ ok: false, error: 'Valor do pedido inválido: informe um número maior ou igual a zero.' });
+  }
   const finalCustomer = customer_name || (contact_id ? db.prepare('SELECT name FROM contacts WHERE id = ?').get(contact_id)?.name : '') || 'Cliente avulso';
 
   const id = uid('ord');
@@ -1412,6 +1417,10 @@ app.patch('/api/orders/:id', (req, res) => {
   const cur = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
   if (!cur) return res.status(404).json({ ok: false, error: 'Pedido não encontrado' });
   const { op_stage, notes, quantity, total_amount, toIndex } = req.body || {};
+  // Valida antes de mexer em etapa/estoque, para não aplicar metade do PATCH.
+  if (total_amount !== undefined && !(Number.isFinite(Number(total_amount)) && Number(total_amount) >= 0)) {
+    return res.status(400).json({ ok: false, error: 'Valor do pedido inválido: informe um número maior ou igual a zero.' });
+  }
 
   let moveResult = null;
   if (op_stage !== undefined && op_stage !== cur.op_stage) {
@@ -1432,13 +1441,33 @@ app.patch('/api/orders/:id', (req, res) => {
     const nextQty = quantity !== undefined ? Math.max(1, Number(quantity) || 1) : cur.quantity;
     const nextAmount = total_amount !== undefined ? Number(total_amount) : cur.total_amount;
     const nextNotes = notes !== undefined ? String(notes) : cur.notes;
-    db.prepare('UPDATE orders SET quantity = ?, total_amount = ?, notes = ?, updated_at = ? WHERE id = ?').run(
-      nextQty,
-      nextAmount,
-      nextNotes,
-      new Date().toISOString(),
-      cur.id
-    );
+    const latest = db.prepare('SELECT * FROM orders WHERE id = ?').get(cur.id);
+    const stockTouched = latest.product_id && ['reserved', 'deducted'].includes(latest.stock_state);
+    try {
+      db.exec('BEGIN');
+      // Quantidade mudou com estoque já reservado/baixado: desfaz o movimento da quantidade
+      // antiga e refaz com a nova (o retrato de composição/custo é refeito junto).
+      if (stockTouched && nextQty !== Number(latest.quantity)) {
+        applyOrderStockLifecycle(latest, 'canceled', { actor: 'owner', skipTransaction: true });
+        db.prepare('DELETE FROM order_item_snapshots WHERE order_id = ?').run(cur.id);
+        const reopened = { ...db.prepare('SELECT * FROM orders WHERE id = ?').get(cur.id), quantity: nextQty };
+        const redo = applyOrderStockLifecycle(reopened, 'created', { actor: 'owner', skipTransaction: true });
+        if (latest.stock_state === 'deducted' && redo.stockState !== 'deducted') {
+          applyOrderStockLifecycle({ ...reopened, stock_state: redo.stockState }, 'confirmed', { actor: 'owner', skipTransaction: true });
+        }
+      }
+      db.prepare('UPDATE orders SET quantity = ?, total_amount = ?, notes = ?, updated_at = ? WHERE id = ?').run(
+        nextQty,
+        nextAmount,
+        nextNotes,
+        new Date().toISOString(),
+        cur.id
+      );
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({ ok: false, error: err.message });
+    }
     // Se houver título financeiro ainda sem pagamento, mantém o valor sincronizado
     const entry = db.prepare("SELECT * FROM fin_entries WHERE origin_type = 'order' AND (order_id = ? OR origin_ref_id = ?)").get(cur.id, cur.id);
     if (entry && Number(entry.paid_cents || 0) === 0 && entry.status !== 'canceled') {
@@ -1595,6 +1624,10 @@ const HOST = process.env.HOST || '0.0.0.0';
 app.listen(PORT, HOST, () => {
   console.log(`[ZapFlow OS] rodando em http://127.0.0.1:${PORT} (bind ${HOST})`);
   console.log(`[ZapFlow OS] MCP server em http://127.0.0.1:${PORT}/mcp`);
+  // Depois de reiniciar (deploy, queda de energia), o WhatsApp por QR volta sozinho.
+  if (process.env.NODE_ENV !== 'test' && getActiveWhatsAppProvider() === 'baileys') {
+    resumeSavedSession().catch((err) => console.error('[baileys] não reconectou a sessão salva:', err?.message || err));
+  }
 });
 
 // Aponte o proxy HTTPS público somente para esta porta opcional.
