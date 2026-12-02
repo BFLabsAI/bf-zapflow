@@ -65,6 +65,7 @@ O instalador confere o Node.js antes de tudo: se não tiver, instala; se for ant
 
 ## Atualizações
 
+- **02/12/2026 · Rodando no servidor.** Botões de copiar (Pix, links, redirect do Google) agora funcionam mesmo abrindo por `http://IP:4180`, o microfone explica quando falta HTTPS, o limite de login não é mais driblado com cabeçalho falso e a imagem Docker importa relatório em PDF. Veja [Num servidor (VPS), use um domínio com HTTPS](#num-servidor-vps-use-um-domínio-com-https).
 - **02/12/2026 · Docker e Dokploy.** O ZapFlow agora sobe com um comando no Docker, ou direto do GitHub no Dokploy, com os dados num volume. A ideia e a primeira versão vieram do [@Isaaccelso](https://github.com/Isaaccelso) no [PR #1](https://github.com/matheusmongarde/zapflow/pull/1). Valeu, Isaac!
 - **02/12/2026 · Instalador.** `instalar.sh` (Mac/Linux) e `instalar.ps1` (Windows) instalam ou atualizam o Node.js sozinhos. E o `npm install` agora avisa com clareza quando o Node é antigo demais.
 
@@ -190,6 +191,20 @@ O servidor usa `HOST=0.0.0.0` por padrão e a porta `4180`. Para alterar:
 ```bash
 HOST=0.0.0.0 PORT=4180 npm start
 ```
+
+### Num servidor (VPS), use um domínio com HTTPS
+
+Abrir o ZapFlow por `http://IP-do-servidor:4180` funciona para dar uma olhada, mas o navegador bloqueia algumas coisas fora do HTTPS:
+
+| Recurso | Por `http://IP:4180` | Por `https://seu-dominio` |
+| --- | --- | --- |
+| Gravar áudio pelo microfone | ❌ o navegador não libera o microfone | ✅ |
+| Google Agenda e Meet | ❌ o Google só aceita redirect em HTTPS (ou `127.0.0.1`) | ✅ cadastre `https://seu-dominio/api/integrations/google-calendar/callback` |
+| Webhook da API oficial da Meta | ❌ a Meta exige HTTPS | ✅ `https://seu-dominio/api/whatsapp/webhook` |
+| Rastreamento em sites externos | ❌ | ✅ |
+| WhatsApp por QR, CRM, IA, Pix | ✅ | ✅ |
+
+Coloque um proxy com HTTPS na frente: o do Dokploy ou Coolify, Caddy (`seu-dominio { reverse_proxy 127.0.0.1:4180 }`) ou Nginx com Let's Encrypt. O ZapFlow lê o `X-Forwarded-Proto` e o `X-Forwarded-For` do proxy quando ele está na mesma máquina ou na rede privada (Docker, Dokploy). Se o seu proxy estiver em outro endereço, informe-o em `TRUST_PROXY` (IP, faixa ou número de saltos).
 
 ### Desenvolvimento
 

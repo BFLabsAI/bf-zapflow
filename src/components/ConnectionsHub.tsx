@@ -39,6 +39,7 @@ import { AudioWave, EnergyBar, RingGauge, SegmentBlocks } from './BentoWidgets';
 import { ThemeSettingsTab } from './ThemeSettingsTab';
 import { GoogleCalendarConnectionPanel } from './GoogleCalendarConnectionPanel';
 import { emitZapFlowSync } from '../lib/liveSync';
+import { copyToClipboard } from '../lib/clipboard';
 
 export type SystemSubTab = 'provedores' | 'chaves' | 'configuracoes' | 'travas' | 'tema';
 
@@ -367,12 +368,7 @@ export function ConnectionsHub({
   }, [activeGroup, activeProvider, resumo]);
 
   const copyText = async (text: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      onToast(`${label} copiado`);
-    } catch {
-      onToast('Não foi possível copiar');
-    }
+    onToast((await copyToClipboard(text)) ? `${label} copiado` : 'Não foi possível copiar');
   };
 
   // --- Connection Actions ---

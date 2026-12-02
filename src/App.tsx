@@ -78,6 +78,7 @@ import { ConsultChat } from './components/ConsultChat';
 import { AGENT_SKILLS } from './agent-skills';
 import { ProposalsModule } from './components/ProposalsModule';
 import { ConnectionsHub, type SystemSubTab } from './components/ConnectionsHub';
+import { copyToClipboard } from './lib/clipboard';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { OperationsRoom } from './components/OperationsRoom';
 import { PedagioModule } from './components/PedagioModule';
@@ -412,6 +413,10 @@ export default function App() {
 
   const startMicRecording = async () => {
     if (!selectedContactId) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast('O microfone só funciona com HTTPS. Acesse o ZapFlow por um domínio com HTTPS (ou pelo próprio computador em 127.0.0.1).');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const rec = new MediaRecorder(stream);
@@ -844,9 +849,9 @@ export default function App() {
     showToast(`Pedido movido para ${label}`);
   };
 
-  const copyText = (txt: string, label: string) => {
-    navigator.clipboard.writeText(txt);
-    showToast(`${label} copiado`);
+  const copyText = async (txt: string, label: string) => {
+    const ok = await copyToClipboard(txt);
+    showToast(ok ? `${label} copiado` : 'Não foi possível copiar');
   };
 
   if (!authChecked) {

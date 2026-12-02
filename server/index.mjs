@@ -53,7 +53,12 @@ const PORT = Number(process.env.PORT || 4180);
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+// Confia no X-Forwarded-* só quando quem conecta é um proxy da rede local ou
+// privada (Traefik do Dokploy, Nginx na mesma máquina, rede do Docker). Quem
+// acessa direto por http://IP:4180 não consegue forjar IP nem protocolo.
+// Proxy em outro endereço: TRUST_PROXY=<ip ou número de saltos>.
+const TRUST_PROXY = process.env.TRUST_PROXY || 'loopback, linklocal, uniquelocal';
+app.set('trust proxy', /^\d+$/.test(TRUST_PROXY) ? Number(TRUST_PROXY) : TRUST_PROXY === 'true' ? true : TRUST_PROXY);
 app.use(securityHeadersMiddleware);
 app.use(strictCorsMiddleware);
 const captureTrackingBody = (req, _res, buffer) => {
