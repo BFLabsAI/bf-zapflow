@@ -36,7 +36,7 @@ export function getActiveWhatsAppProvider() {
   return 'baileys';
 }
 
-export async function sendWhatsAppTextUnified(phone, text) {
+export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
   const digits = cleanDigits(phone);
   if (!digits || !text) return { sent: false, reason: 'Telefone ou mensagem vazios.' };
 
@@ -168,7 +168,7 @@ export async function sendWhatsAppTextUnified(phone, text) {
   }
 
   // Fallback: Baileys local (não oficial)
-  const res = await sendBaileysText(phone, text);
+  const res = await sendBaileysText(phone, text, opts);
   return { ...res, sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false };
 }
 

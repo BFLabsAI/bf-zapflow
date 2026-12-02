@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, localDate, setSetting, uid } from './db.mjs';
-import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply } from './inbound.mjs';
+import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation } from './inbound.mjs';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
@@ -1019,7 +1019,9 @@ app.post('/api/contacts/:id/pix', async (req, res) => {
     'INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(mid, contact.id, 'human', 'Cobrança Pix', msgBody, JSON.stringify({ pix, ...wa }), now);
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-  res.json({ ok: true, messageId: mid, pix, ...wa });
+  // Cobrança mandada pelo atendente: ele está na conversa, a IA não responde por cima.
+  const aiPausedUntil = pauseAutomation(contact.id);
+  res.json({ ok: true, messageId: mid, pix, aiPausedUntil, ...wa });
 });
 
 app.post('/api/contacts/:id/send', async (req, res) => {
@@ -1040,13 +1042,27 @@ app.post('/api/contacts/:id/send', async (req, res) => {
     return res.json({ ok: true, simulated: true, aiReply });
   }
 
-  const wa = await sendWhatsAppText(contact.phone, text);
+  const wa = await sendWhatsAppText(contact.phone, text, { typing: false }); // escrita pelo atendente: sai na hora
   const mid = uid('msg');
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     mid, contact.id, 'human', 'Você', text, JSON.stringify(wa), now
   );
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-  res.json({ ok: true, messageId: mid, ...wa });
+  // O atendente assumiu: a IA e as regras param neste contato por um tempo (configurável).
+  const aiPausedUntil = pauseAutomation(contact.id);
+  res.json({ ok: true, messageId: mid, aiPausedUntil, ...wa });
+});
+
+// Pausar ou devolver a conversa para a automação (botão na conversa).
+app.post('/api/contacts/:id/automation', (req, res) => {
+  const contact = db.prepare('SELECT id FROM contacts WHERE id = ?').get(req.params.id);
+  if (!contact) return res.status(404).json({ ok: false, error: 'Contato não encontrado' });
+  if (req.body?.paused) {
+    const until = pauseAutomation(contact.id, req.body?.hours ?? (getAutoReplyConfig().humanPauseHours || 12));
+    return res.json({ ok: true, aiPausedUntil: until });
+  }
+  resumeAutomation(contact.id);
+  res.json({ ok: true, aiPausedUntil: null });
 });
 
 // --- Upload de áudio gravado pelo microfone do usuário ---

@@ -63,25 +63,13 @@ import {
   X,
 } from 'lucide-react';
 import type { AgentSkillItem, BootstrapData, ChatMessage, Contact, OrderItem } from './types';
-import { WorkflowCanvas } from './components/WorkflowCanvas';
 import { VoiceMessagePlayer } from './components/VoiceMessagePlayer';
 import { ZapFlowLogo } from './components/ZapFlowLogo';
-import { CustomersModule } from './components/CustomersModule';
-import { TrackingModule } from './components/TrackingModule';
-import { FinanceModule } from './components/FinanceModule';
-import { KanbanModule } from './components/KanbanModule';
-import { AgendaModule } from './components/AgendaModule';
-import { CatalogModule } from './components/CatalogModule';
-import { NicheCrmHub } from './components/NicheCrmHub';
 import { emitZapFlowSync, subscribeZapFlowSync } from './lib/liveSync';
-import { ConsultChat } from './components/ConsultChat';
 import { AGENT_SKILLS } from './agent-skills';
-import { ProposalsModule } from './components/ProposalsModule';
-import { ConnectionsHub, type SystemSubTab } from './components/ConnectionsHub';
+import type { SystemSubTab } from './components/ConnectionsHub';
 import { copyToClipboard } from './lib/clipboard';
 import { OnboardingWizard } from './components/OnboardingWizard';
-import { OperationsRoom } from './components/OperationsRoom';
-import { PedagioModule } from './components/PedagioModule';
 import { AutoReplyPanel } from './components/AutoReplyPanel';
 import { TextoWhatsapp, Selo, EtiquetaAutomatica, EtiquetaIa, rotuloDia, mesmoDia, hora as horaWa } from './components/WhatsAppChat';
 import { AuthGate, type AuthUser } from './components/AuthGate';
@@ -91,6 +79,40 @@ import {
   openProposalsExecutiveReport,
 } from './lib/executive-report-pdf';
 import { restoreSavedThemeOnBoot } from './lib/pagecraft-themes';
+
+// Cada tela pesada vira um arquivo JS separado, baixado só quando a tela é aberta.
+// Antes tudo ia num JS único de ~1,25 MB no primeiro acesso.
+// Depois de uma atualização os arquivos antigos somem: quem estava com o app aberto recarrega a
+// página uma vez (em vez de ficar com a tela branca). Se mesmo assim falhar, o erro aparece.
+function lazyNamed<M, K extends keyof M>(load: () => Promise<M>, key: K): M[K] {
+  return React.lazy(async () => {
+    try {
+      const mod = await load();
+      sessionStorage.removeItem('zf-chunk-reload');
+      return { default: mod[key] as React.ComponentType<any> };
+    } catch (err) {
+      if (!sessionStorage.getItem('zf-chunk-reload')) {
+        sessionStorage.setItem('zf-chunk-reload', '1');
+        window.location.reload();
+        return new Promise<never>(() => {});
+      }
+      throw err;
+    }
+  }) as unknown as M[K];
+}
+const WorkflowCanvas = lazyNamed(() => import('./components/WorkflowCanvas'), 'WorkflowCanvas');
+const CustomersModule = lazyNamed(() => import('./components/CustomersModule'), 'CustomersModule');
+const TrackingModule = lazyNamed(() => import('./components/TrackingModule'), 'TrackingModule');
+const FinanceModule = lazyNamed(() => import('./components/FinanceModule'), 'FinanceModule');
+const KanbanModule = lazyNamed(() => import('./components/KanbanModule'), 'KanbanModule');
+const AgendaModule = lazyNamed(() => import('./components/AgendaModule'), 'AgendaModule');
+const CatalogModule = lazyNamed(() => import('./components/CatalogModule'), 'CatalogModule');
+const NicheCrmHub = lazyNamed(() => import('./components/NicheCrmHub'), 'NicheCrmHub');
+const ConsultChat = lazyNamed(() => import('./components/ConsultChat'), 'ConsultChat');
+const ProposalsModule = lazyNamed(() => import('./components/ProposalsModule'), 'ProposalsModule');
+const OperationsRoom = lazyNamed(() => import('./components/OperationsRoom'), 'OperationsRoom');
+const PedagioModule = lazyNamed(() => import('./components/PedagioModule'), 'PedagioModule');
+const ConnectionsHub = lazyNamed(() => import('./components/ConnectionsHub'), 'ConnectionsHub');
 import {
   AudioWave,
   EnergyBar,
@@ -321,6 +343,8 @@ export default function App() {
   const [showNewMeetForm, setShowNewMeetForm] = useState(false);
   const [sidebarMini, setSidebarMini] = useState(false);
   const [showContactPanel, setShowContactPanel] = useState(true);
+  // No celular a lista e a conversa ocupam a tela inteira, uma de cada vez.
+  const [mobileConversationOpen, setMobileConversationOpen] = useState(false);
   const [recordingMic, setRecordingMic] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [uploadingMedia, setUploadingMedia] = useState(false);
@@ -1432,6 +1456,7 @@ export default function App() {
           </div>
         </header>
 
+        <React.Suspense fallback={<div className="tela-carregando" role="status">Carregando…</div>}>
         {/* TELA 0: DASHBOARD — Fonte única unificada com o Financeiro 3.0 */}
         {tab === 'dashboard' && (() => {
           const um = data.unifiedMetrics;
@@ -1679,7 +1704,7 @@ export default function App() {
         {/* TELA 1: CONVERSAS — Inbox Pro em 3 colunas (com painel direito recolhível + foto + gravar voz) */}
         {tab === 'inbox' && (
           <div className="miolo-flush">
-            <div className={`prontuario-grid ${showContactPanel ? '' : 'sem-ficha'}`}>
+            <div className={`prontuario-grid ${showContactPanel ? '' : 'sem-ficha'} ${mobileConversationOpen ? 'mostra-conversa' : ''}`}>
               {/* COLUNA 1: Lista de conversas */}
               <section className="prontuario-lista" aria-label="Lista de conversas">
                 <div className="inbox-list-head">
@@ -1752,7 +1777,14 @@ export default function App() {
                       key={c.id}
                       type="button"
                       className={`fio-item ${selectedContactId === c.id ? 'active' : ''}`}
-                      onClick={() => setSelectedContactId(c.id)}
+                      onClick={() => {
+                        setSelectedContactId(c.id);
+                        setMobileConversationOpen(true);
+                        // No celular, a conversa aberta ocupa a tela: rola até ela para o campo de digitar ficar visível.
+                        if (window.matchMedia('(max-width: 768px)').matches) {
+                          requestAnimationFrame(() => document.querySelector('.prontuario-grid')?.scrollIntoView({ block: 'start' }));
+                        }
+                      }}
                     >
                       {renderAgentAvatar(c.name, idx)}
                       <div className="fio-body">
@@ -1777,6 +1809,9 @@ export default function App() {
                   <>
                     <div className="conversa-cabecalho">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <button className="btn btn-quieto so-celular" type="button" onClick={() => setMobileConversationOpen(false)}>
+                          ← Conversas
+                        </button>
                         <button
                           className="btn btn-quieto"
                           type="button"
@@ -1788,6 +1823,33 @@ export default function App() {
                         <span className="selo selo-ok" style={{ fontSize: 11.5 }}>
                           {commercialStages.find((s) => s.id === selectedContact.stage)?.label || selectedContact.stage}
                         </span>
+                        {(() => {
+                          const until = selectedContact.ai_paused_until;
+                          const paused = Boolean(until && Date.parse(until) > Date.now());
+                          const toggle = async () => {
+                            const r = await fetch(`/api/contacts/${selectedContact.id}/automation`, {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ paused: !paused }),
+                            });
+                            if (!r.ok) return showToast('Não foi possível mudar a automação desta conversa.');
+                            await loadBootstrap();
+                            showToast(paused ? 'Conversa devolvida para a IA.' : 'IA e respostas automáticas pausadas nesta conversa.');
+                          };
+                          return (
+                            <button
+                              className={`btn ${paused ? 'btn-quieto selo-alerta' : 'btn-quieto'}`}
+                              type="button"
+                              style={{ minHeight: 34, padding: '4px 10px', fontSize: 12.5 }}
+                              onClick={toggle}
+                              title={paused ? 'Atendente na conversa: a IA não responde até esse horário.' : 'Parar a IA e as respostas automáticas nesta conversa.'}
+                            >
+                              {paused
+                                ? `IA pausada até ${new Date(until!).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · Devolver para IA`
+                                : 'Pausar IA'}
+                            </button>
+                          );
+                        })()}
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                         <button className="btn" type="button" style={{ minHeight: 34, padding: '4px 11px', fontSize: 12.5 }} onClick={() => setShowPixBar((v) => !v)}>
@@ -1871,6 +1933,10 @@ export default function App() {
                                       <img className="chat-img" src={m.meta.imageUrl} alt={m.meta.caption || 'Foto enviada'} />
                                     </a>
                                   </div>
+                                ) : (m.meta as any)?.fileUrl ? (
+                                  <a href={(m.meta as any).fileUrl} target="_blank" rel="noreferrer">
+                                    {m.body}
+                                  </a>
                                 ) : m.meta?.audioUrl ? (
                                   <VoiceMessagePlayer
                                     src={m.meta.audioUrl}
@@ -1996,7 +2062,7 @@ export default function App() {
                             onClick={handleSendAudio}
                             title="Gerar nota de voz com a voz IA selecionada"
                           >
-                            <Sparkles size={13} /> {sendingAudio ? 'Gerando...' : 'Áudio IA'}
+                            <Sparkles size={13} /> <span className="composer-ai-audio-label">{sendingAudio ? 'Gerando...' : 'Áudio IA'}</span>
                           </button>
                           <button
                             className="composer-send-btn"
@@ -3131,6 +3197,7 @@ export default function App() {
             }}
           />
         )}
+        </React.Suspense>
       </main>
 
       {showOnboarding && (
