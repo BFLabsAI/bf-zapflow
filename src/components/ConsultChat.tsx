@@ -25,6 +25,7 @@ import {
 import { LeadOpsMap, type OpsAction, type OpsEntities, type OpsMatch } from './LeadOpsMap';
 import { ZapFlowLogo } from './ZapFlowLogo';
 import { ConsultMindMap } from './ConsultMindMap';
+import { copyToClipboard } from '../lib/clipboard';
 
 type Source = { name?: string; toolId?: string; ms?: number; note?: string };
 
@@ -731,12 +732,7 @@ export function ConsultChat({
 
   const runAction = async (action: OpsAction) => {
     if (action.kind === 'copy' && action.value) {
-      try {
-        await navigator.clipboard.writeText(action.value);
-        showNotice('Copiado');
-      } catch {
-        showNotice('Falha ao copiar');
-      }
+      showNotice((await copyToClipboard(action.value)) ? 'Copiado' : 'Falha ao copiar');
       if (action.wa) window.open(action.wa, '_blank', 'noopener');
       return;
     }
@@ -869,12 +865,7 @@ export function ConsultChat({
           /dossier_|cnpj|dominio|datajud|process/.test(String(out.intent || '')));
 
       if (out.copyValue) {
-        try {
-          await navigator.clipboard.writeText(String(out.copyValue));
-          showNotice('Copiado');
-        } catch {
-          /* ignore */
-        }
+        if (await copyToClipboard(String(out.copyValue))) showNotice('Copiado');
         if (out.wa) window.open(out.wa, '_blank', 'noopener');
       }
 

@@ -76,9 +76,10 @@ export function validatePasswordStrength(password) {
 }
 
 function getClientIp(req) {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
-  return req.socket?.remoteAddress || req.ip || 'unknown';
+  // req.ip respeita o 'trust proxy' do Express. Ler o primeiro item do
+  // X-Forwarded-For deixava qualquer um trocar de "IP" a cada tentativa e
+  // driblar o limite de login.
+  return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
 function parseCookies(req) {
@@ -357,6 +358,16 @@ export function requireAuthMiddleware(req, res, next) {
 
 // --- Register Auth Routes ---
 export function registerAuthRoutes(app) {
+  // Estas rotas são registradas antes do requireAuthMiddleware, então
+  // req.authUser ainda não existe aqui: lê a sessão direto do cookie.
+  app.use('/api/auth', (req, _res, next) => {
+    if (!req.authUser) {
+      const user = getSessionUser(req);
+      if (user) req.authUser = user;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
