@@ -316,6 +316,11 @@ Ao instalar ou usar o ZapFlow você concorda com os [Termos de Uso](./TERMOS-DE-
 
 ZapFlow OS é desenvolvido por [Matheus Mongarde](https://github.com/matheusmongarde).
 
+### Contribuições
+
+- [@Isaaccelso](https://github.com/Isaaccelso): Docker e Dokploy ([PR #1](https://github.com/matheusmongarde/zapflow/pull/1)).
+- [@WalissonVinicius](https://github.com/WalissonVinicius): auditoria de bugs e segurança e as ideias de atendimento humano (IA que espera o cliente, pausa com o atendente, mídia na conversa) ([PRs #2 a #41](https://github.com/matheusmongarde/zapflow/pulls?q=is%3Apr+author%3AWalissonVinicius)).
+
 ### Dedicatória
 
 Este projeto é dedicado ao **Achilles** ([@achillessjunior](https://x.com/achillessjunior)), que acreditou no ZapFlow e bancou a reta final para ele sair do papel. Obrigado, irmão.
