@@ -9,7 +9,7 @@
 Atendimento, funil, Pix, agenda e agentes de IA no mesmo lugar, sem mensalidade.
 
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-22c55e?style=flat-square)](./LICENSE)
-[![Node 20+](https://img.shields.io/badge/node-20%2B-3b82f6?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node 22.13+](https://img.shields.io/badge/node-22.13%2B-3b82f6?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![React 19](https://img.shields.io/badge/react-19-4f46e5?style=flat-square&logo=react&logoColor=white)](https://react.dev)
 [![WhatsApp](https://img.shields.io/badge/WhatsApp-QR%20%2B%20API%20oficial-25D366?style=flat-square&logo=whatsapp&logoColor=white)](#whatsapp)
 [![Open source](https://img.shields.io/badge/open%20source-0800-d8f852?style=flat-square)](#)
@@ -65,6 +65,7 @@ O instalador confere o Node.js antes de tudo: se não tiver, instala; se for ant
 
 ## Atualizações
 
+- **02/12/2026 · Auditoria de bugs e segurança.** Webhook do WhatsApp com token (⚠️ quem usa gateway precisa trocar a URL, veja [WhatsApp](#whatsapp)), token de integração que só vale na `/api/v1`, CORS só da própria origem, XSS na Consulta, Pix com txid único e chave normalizada, pagamento acima do saldo bloqueado, estoque certo ao mudar quantidade ou reabrir pedido, "hoje" e agenda no fuso configurado, mensagem repetida ignorada, QR que reconecta sozinho ao reiniciar, WAHA recebendo mensagens, resposta que não saiu marcada como "não enviada" e `npm test` rodando no GitHub. Os achados vieram da auditoria do [@WalissonVinicius](https://github.com/WalissonVinicius) (PRs #2 a #41). Valeu, Walisson!
 - **02/12/2026 · Rodando no servidor.** Botões de copiar (Pix, links, redirect do Google) agora funcionam mesmo abrindo por `http://IP:4180`, o microfone explica quando falta HTTPS, o limite de login não é mais driblado com cabeçalho falso e a imagem Docker importa relatório em PDF. Veja [Num servidor (VPS), use um domínio com HTTPS](#num-servidor-vps-use-um-domínio-com-https).
 - **02/12/2026 · Docker e Dokploy.** O ZapFlow agora sobe com um comando no Docker, ou direto do GitHub no Dokploy, com os dados num volume. A ideia e a primeira versão vieram do [@Isaaccelso](https://github.com/Isaaccelso) no [PR #1](https://github.com/matheusmongarde/zapflow/pull/1). Valeu, Isaac!
 - **02/12/2026 · Instalador.** `instalar.sh` (Mac/Linux) e `instalar.ps1` (Windows) instalam ou atualizam o Node.js sozinhos. E o `npm install` agora avisa com clareza quando o Node é antigo demais.
@@ -99,7 +100,9 @@ Duas formas de conectar, em **Configurações → Conexões**:
 
 > ⚠️ **Baileys não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta: disparo em massa ou automação agressiva pode bloquear o número. Para CRM em produção use a API oficial; o QR serve para testar ou para volume baixo num número secundário.
 
-O mesmo webhook aceita payloads genéricos de Evolution, Z-API, UAZAPI e WAHA.
+O mesmo webhook aceita payloads de Evolution, Z-API, UAZAPI e WAHA.
+
+> 🔐 **O webhook tem token.** Sem a assinatura da Meta, a mensagem só entra se vier com o token secreto (`?token=zwh_...` na URL ou no header `X-ZapFlow-Token`). Copie a URL completa em **Conexões → WhatsApp** e cadastre no seu gateway. **Se você já usava Evolution, Z-API, UAZAPI ou WAHA, troque a URL cadastrada pela nova**, senão as mensagens param de chegar.
 
 ### Respostas automáticas
 
@@ -253,18 +256,13 @@ O WhatsApp precisa ser pareado com a sessão local. As credenciais OAuth e de pr
 | `npm run build` | Gera a interface de produção em `dist/`. |
 | `npm run typecheck` | Verifica os tipos TypeScript sem emitir arquivos. |
 | `npm start` | Inicia o servidor Express e serve a aplicação. |
+| `npm test` | Roda todos os `scripts/test-*.mjs`, cada um isolado e com o banco em memória. |
 
-Os testes de regressão existentes são scripts independentes em `scripts/` e devem ser executados com Node, por exemplo:
+Os testes de regressão são scripts independentes em `scripts/`. Para rodar um só:
 
 ```bash
 NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-finance-3.0.mjs
-NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-tracking-3.0.mjs
-NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-catalog-3.0.mjs
-NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-final-polish-01.mjs
-NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-final-polish-03.mjs
 ```
-
-Os scripts de teste mais recentes usam uma base em memória quando executados com a configuração de teste prevista no próprio script. Não há comando `npm test` declarado no momento.
 
 ## Estrutura do projeto
 

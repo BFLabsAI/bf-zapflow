@@ -682,7 +682,14 @@ ${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}`;
     if (packInsight) {
       replyText = `${packInsight}\n\n(Dica: conecte sua chave de IA na aba Conexões para respostas 100% personalizadas pelo agente ${chosenAgent?.name || 'IA'}.)`;
     } else if (/pre[çc]o|valor|proposta|quanto/i.test(text)) {
-      const rec = products[0];
+      // Mesma regra do resumo do catálogo: não oferecer insumo, item pausado ou sem estoque.
+      const canOffer = (p) =>
+        p.item_type !== 'raw_material' &&
+        p.availability !== 'paused' &&
+        (p.production_capacity
+          ? p.production_capacity.unlimited || p.production_capacity.producibleUnits > 0
+          : !p.track_stock || (p.available_stock ?? 0) > 0);
+      const rec = products.find(canOffer);
       replyText = rec
         ? `Perfeito, ${contact.name.split(' ')[0]}! Pelo que você me contou, o que melhor encaixa é "${rec.name}" (R$ ${rec.price}). Quer que eu já te envie a proposta detalhada ou prefere alinhar numa call rápida no Meet?`
         : 'Perfeito! Me conta rapidinho qual seu objetivo principal para eu te passar a melhor opção.';

@@ -3,12 +3,16 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "preinstall": "node scripts/check-node.cjs",
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "start": "node server/index.mjs"
+    "start": "node server/index.mjs",
+    "test": "node scripts/run-tests.mjs"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.16",

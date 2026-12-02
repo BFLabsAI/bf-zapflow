@@ -1,7 +1,27 @@
 import crypto from 'crypto';
-import { getSetting } from './db.mjs';
+import { getSetting, setSetting } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
 import { sendWhatsAppText as sendBaileysText, getWhatsAppStatus } from './baileys.mjs';
+
+// Segredo do webhook: vai na URL cadastrada no gateway (?token=) ou no header X-ZapFlow-Token.
+// Sem ele (ou sem a assinatura da Meta), qualquer um que alcançasse o servidor injetava mensagens
+// e fazia o número conectado responder para qualquer telefone.
+export function getWebhookToken() {
+  let t = String(getSetting('webhook_token', '') || '');
+  if (!t) {
+    t = 'zwh_' + crypto.randomBytes(20).toString('hex');
+    setSetting('webhook_token', t);
+  }
+  return t;
+}
+
+function hasValidWebhookToken(req) {
+  const provided = String(req.query?.token || req.headers['x-zapflow-token'] || '');
+  const t = getWebhookToken();
+  const a = Buffer.from(provided);
+  const b = Buffer.from(t);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 function cleanDigits(phone) {
   return String(phone || '').replace(/\D/g, '');
@@ -149,7 +169,7 @@ export async function sendWhatsAppTextUnified(phone, text) {
 
   // Fallback: Baileys local (não oficial)
   const res = await sendBaileysText(phone, text);
-  return { ...res, provider: 'baileys', official: false };
+  return { ...res, sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false };
 }
 
 export function getWhatsAppStatusUnified() {
@@ -186,16 +206,28 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
     return res.status(403).json({ error: 'Verify token inválido para o webhook da Meta.' });
   });
 
+  // URL do webhook com o token, para o painel (rota autenticada: só a /api/whatsapp/webhook é pública).
+  app.get('/api/whatsapp/webhook-info', (req, res) => {
+    res.json({ ok: true, token: getWebhookToken(), path: '/api/whatsapp/webhook' });
+  });
+
   // Official Meta Cloud API Webhook Receiver (+ generic JSON webhook for Evolution/Z-API/WAHA)
   app.post('/api/whatsapp/webhook', async (req, res) => {
     try {
       const cfg = getDecryptedConnectionConfig('whatsapp', 'meta');
       const sig = req.headers['x-hub-signature-256'];
+      // Aceita a assinatura da Meta (com o App Secret configurado) OU o token do webhook. Antes, sem o
+      // header de assinatura, nada era conferido.
+      let signedByMeta = false;
       if (cfg.appSecret && sig && req.body) {
         const expected = 'sha256=' + crypto.createHmac('sha256', cfg.appSecret).update(req.rawBody || Buffer.from(JSON.stringify(req.body))).digest('hex');
         if (String(sig).length !== expected.length || !crypto.timingSafeEqual(Buffer.from(String(sig)), Buffer.from(expected))) {
           return res.status(401).json({ error: 'Assinatura X-Hub-Signature-256 inválida.' });
         }
+        signedByMeta = true;
+      }
+      if (!signedByMeta && !hasValidWebhookToken(req)) {
+        return res.status(401).json({ error: 'Webhook sem assinatura da Meta e sem token válido. Use a URL mostrada em Conexões → WhatsApp.' });
       }
 
       const body = req.body || {};
@@ -211,7 +243,7 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
               if (!from || !text) continue;
               const contactName = contacts.find((c) => cleanDigits(c.wa_id) === from)?.profile?.name || from;
               if (typeof onIncomingMessage === 'function') {
-                await onIncomingMessage({ phone: from, name: contactName, text, provider: 'meta' });
+                await onIncomingMessage({ phone: from, name: contactName, text, waId: msg.id, provider: 'meta' });
               }
             }
           }
@@ -219,7 +251,28 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
         return res.status(200).json({ ok: true, provider: 'meta' });
       }
 
-      // 2) Generic webhook payload (Evolution / Z-API / UAZAPI / WAHA)
+      // 2) WAHA (qualquer motor: WEBJS, NOWEB, GOWS):
+      //    { event: 'message', session, payload: { id, from: '5566...@c.us', fromMe, body } }
+      //    https://waha.devlike.pro/docs/how-to/events/
+      if (typeof body.event === 'string' && body.payload && typeof body.payload === 'object') {
+        const p = body.payload;
+        const jid = String(p.from || '');
+        // @lid não traz o número do cliente; grupos e status não são conversa de atendimento.
+        const direct = jid.endsWith('@c.us') || jid.endsWith('@s.whatsapp.net');
+        if (body.event === 'message' && !p.fromMe && direct && p.body && typeof onIncomingMessage === 'function') {
+          const phone = cleanDigits(jid.split('@')[0]);
+          await onIncomingMessage({
+            phone,
+            name: p._data?.notifyName || p._data?.pushName || phone,
+            text: String(p.body),
+            waId: p.id,
+            provider: 'waha',
+          });
+        }
+        return res.status(200).json({ ok: true, provider: 'waha' });
+      }
+
+      // 3) Generic webhook payload (Evolution / Z-API / UAZAPI)
       const phone = cleanDigits(body.phone || body.from || body.data?.key?.remoteJid || '');
       const text =
         body.text?.message ||
@@ -233,6 +286,7 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
           phone,
           name: body.pushName || body.senderName || phone,
           text: String(text),
+          waId: body.data?.key?.id || body.messageId || body.id || undefined,
           provider: getActiveWhatsAppProvider(),
         });
       }

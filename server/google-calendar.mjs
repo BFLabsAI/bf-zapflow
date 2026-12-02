@@ -508,25 +508,52 @@ export function listMeetingHistory(meetingId, limit = 30) {
   }));
 }
 
+// Partes de data/hora de um instante no fuso `tz` (não no fuso da máquina).
+function zonedParts(ms, tz) {
+  const f = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  return Object.fromEntries(f.formatToParts(ms).map((x) => [x.type, x.value]));
+}
+
+// Instante → "YYYY-MM-DDTHH:mm" no fuso `tz`.
+function formatInZone(ms, tz) {
+  const p = zonedParts(ms, tz);
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+
+// "YYYY-MM-DDTHH:mm" lido como horário de parede no fuso `tz` → instante (ms).
+function zonedWallTimeToMs(wall, tz) {
+  const asUtc = Date.parse(`${String(wall).slice(0, 16)}:00Z`);
+  const offset = (ms) => {
+    const p = zonedParts(ms, tz);
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - ms;
+  };
+  return asUtc - offset(asUtc - offset(asUtc));
+}
+
+function configuredTimezone() {
+  return loadRawConfig().automation.timezone || 'America/Sao_Paulo';
+}
+
 function normalizeStartEnd(scheduledAt, durationMinutes = 30) {
   const raw = String(scheduledAt || '').trim();
   if (!raw) throw new Error('Data e horário são obrigatórios.');
   const dur = Math.max(15, Math.min(480, Number(durationMinutes) || 30));
   // Aceita YYYY-MM-DDTHH:mm ou ISO completo
   const normalizedStart = raw.length === 16 ? `${raw}:00` : raw;
-  const startDate = new Date(normalizedStart);
+  const hasTz = /[zZ]$|[+-]\d{2}:\d{2}$/.test(normalizedStart);
+  // Sem fuso explícito, o horário é o da agenda (fuso configurado), não o da máquina do servidor.
+  const tz = configuredTimezone();
+  const startDate = new Date(hasTz ? normalizedStart : zonedWallTimeToMs(normalizedStart, tz));
   if (Number.isNaN(startDate.getTime())) {
     throw new Error('Data/horário inválido. Use o formato YYYY-MM-DDTHH:mm.');
   }
   const endDate = new Date(startDate.getTime() + dur * 60 * 1000);
   // Preserva formato local YYYY-MM-DDTHH:mm quando vier sem timezone para não deslocar na grade local
-  const pad = (n) => String(n).padStart(2, '0');
-  const localFmt = (d) =>
-    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const hasTz = /[zZ]$|[+-]\d{2}:\d{2}$/.test(normalizedStart);
   return {
-    scheduledAt: hasTz ? startDate.toISOString() : localFmt(startDate),
-    endAt: hasTz ? endDate.toISOString() : localFmt(endDate),
+    scheduledAt: hasTz ? startDate.toISOString() : formatInZone(startDate.getTime(), tz),
+    endAt: hasTz ? endDate.toISOString() : formatInZone(endDate.getTime(), tz),
     startMs: startDate.getTime(),
     endMs: endDate.getTime(),
     startIso: startDate.toISOString(),
@@ -602,7 +629,8 @@ export async function getAvailability({ date, durationMinutes = 30, actor = 'own
     err.statusCode = 403;
     throw err;
   }
-  const day = String(date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const tz = cfg.automation.timezone || 'America/Sao_Paulo';
+  const day = String(date || formatInZone(Date.now(), tz)).slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
     throw new Error('Data inválida para disponibilidade. Use YYYY-MM-DD.');
   }
@@ -610,14 +638,16 @@ export async function getAvailability({ date, durationMinutes = 30, actor = 'own
   const [sh, sm] = String(cfg.automation.workHoursStart || '08:00').split(':').map(Number);
   const [eh, em] = String(cfg.automation.workHoursEnd || '18:00').split(':').map(Number);
 
-  const dayStart = new Date(`${day}T${String(sh || 8).padStart(2, '0')}:${String(sm || 0).padStart(2, '0')}:00`);
-  const dayEnd = new Date(`${day}T${String(eh || 18).padStart(2, '0')}:${String(em || 0).padStart(2, '0')}:00`);
+  const dayStart = new Date(zonedWallTimeToMs(`${day}T${String(sh || 8).padStart(2, '0')}:${String(sm || 0).padStart(2, '0')}`, tz));
+  const dayEnd = new Date(zonedWallTimeToMs(`${day}T${String(eh || 18).padStart(2, '0')}:${String(em || 0).padStart(2, '0')}`, tz));
 
   const busy = [];
-  // 1. Compromissos locais ativos
+  // 1. Compromissos locais ativos. Reunião salva com fuso fica em UTC e pode cair no dia
+  // anterior ou seguinte; busca de D-1 a D+1 e o choque de horário abaixo filtra o resto.
+  const shiftDay = (n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
   const localMeetings = db
-    .prepare("SELECT id, title, scheduled_at, end_at, duration_minutes FROM meetings WHERE status = 'scheduled' AND scheduled_at LIKE ?")
-    .all(`${day}%`);
+    .prepare("SELECT id, title, scheduled_at, end_at, duration_minutes FROM meetings WHERE status = 'scheduled' AND scheduled_at >= ? AND scheduled_at < ?")
+    .all(shiftDay(-1), shiftDay(2));
   for (const m of localMeetings) {
     try {
       const t = normalizeStartEnd(m.scheduled_at, m.duration_minutes || 30);
@@ -655,18 +685,15 @@ export async function getAvailability({ date, durationMinutes = 30, actor = 'own
   }
 
   const slots = [];
-  const pad = (n) => String(n).padStart(2, '0');
   for (let t = dayStart.getTime(); t + dur * 60 * 1000 <= dayEnd.getTime(); t += dur * 60 * 1000) {
     const slotEnd = t + dur * 60 * 1000;
     const conflict = busy.find((b) => t < b.endMs && slotEnd > b.startMs);
-    const sd = new Date(t);
-    const ed = new Date(slotEnd);
-    const startLocal = `${day}T${pad(sd.getHours())}:${pad(sd.getMinutes())}`;
-    const endLocal = `${day}T${pad(ed.getHours())}:${pad(ed.getMinutes())}`;
+    const startLocal = formatInZone(t, tz);
+    const endLocal = formatInZone(slotEnd, tz);
     slots.push({
       start: startLocal,
       end: endLocal,
-      time: `${pad(sd.getHours())}:${pad(sd.getMinutes())}`,
+      time: startLocal.slice(11, 16),
       available: !conflict,
       conflictSource: conflict?.source || null,
       conflictTitle: conflict?.title || null,
@@ -1274,14 +1301,12 @@ export async function syncFromGoogleCalendar({ fullResync = false } = {}) {
     const startRaw = ev.start?.dateTime || (ev.start?.date ? `${ev.start.date}T09:00:00` : null);
     if (!startRaw) { skipped += 1; continue; }
     const endRaw = ev.end?.dateTime || null;
-    const startMs = new Date(startRaw).getTime();
+    const tz = configuredTimezone();
+    const startMs = ev.start?.dateTime ? new Date(startRaw).getTime() : zonedWallTimeToMs(startRaw, tz);
     const endMs = endRaw ? new Date(endRaw).getTime() : startMs + 30 * 60 * 1000;
     const durMin = Math.max(15, Math.round((endMs - startMs) / 60000) || 30);
-    const pad = (n) => String(n).padStart(2, '0');
-    const sd = new Date(startMs);
-    const ed = new Date(endMs);
-    const scheduledLocal = `${sd.getFullYear()}-${pad(sd.getMonth() + 1)}-${pad(sd.getDate())}T${pad(sd.getHours())}:${pad(sd.getMinutes())}`;
-    const endLocal = `${ed.getFullYear()}-${pad(ed.getMonth() + 1)}-${pad(ed.getDate())}T${pad(ed.getHours())}:${pad(ed.getMinutes())}`;
+    const scheduledLocal = formatInZone(startMs, tz);
+    const endLocal = formatInZone(endMs, tz);
     const meetLink = extractMeetLinkFromGoogleEvent(ev);
     const attendees = (ev.attendees || []).map((a) => ({ email: a.email, displayName: a.displayName || '', responseStatus: a.responseStatus || '' }));
 
@@ -1491,7 +1516,7 @@ export function registerGoogleCalendarRoutes(app) {
   app.get('/api/meetings/availability', async (req, res) => {
     try {
       const out = await getAvailability({
-        date: String(req.query?.date || new Date().toISOString().slice(0, 10)),
+        date: req.query?.date ? String(req.query.date) : undefined,
         durationMinutes: Number(req.query?.duration || 30),
         actor: req.query?.actor === 'agent' ? 'agent' : 'owner',
       });
