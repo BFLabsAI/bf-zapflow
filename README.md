@@ -238,6 +238,16 @@ Na primeira vez que abre, o ZapFlow mostra o onboarding, e a criação da conta 
 
 Modelos padrão por provedor: Claude `claude-sonnet-5-5`, OpenAI `gpt-5-mini`, Gemini `gemini-flash-latest`, Grok `grok-4.3`, DeepSeek `deepseek-chat`. Se uma configuração antiga tiver um modelo que o provedor já aposentou (Claude 3.x, Gemini 1.x/2.0, Grok 2/3), o ZapFlow troca sozinho pelo padrão.
 
+### Esqueceu a senha?
+
+No computador ou servidor onde o ZapFlow roda, na pasta do projeto:
+
+```bash
+npm run redefinir-senha
+```
+
+Ele mostra as contas, pede a senha nova (sem mostrar na tela) e encerra as sessões abertas. No Docker: `docker exec -it <container> npm run redefinir-senha`.
+
 ## Configuração das integrações
 
 As conexões são configuradas no próprio ZapFlow, em **Configurações → Conexões**. Chaves de IA, WhatsApp, voz e outros serviços são opcionais e dependem do recurso que se deseja usar.
