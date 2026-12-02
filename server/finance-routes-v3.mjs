@@ -283,29 +283,49 @@ export function registerFinanceV3Routes(app) {
     const nextPaid = Number(ch.paid_cents) + payCents;
     const nextStatus = nextPaid >= Number(ch.amount_cents) ? 'confirmed' : 'partial';
 
-    // Sem o pagamento no lançamento, a cobrança não pode virar "confirmada": o caixa ficaria errado.
+    // O pagamento entra no lançamento ligado à cobrança, sem contar duas vezes: se parte (ou tudo)
+    // já foi dado como pago no Financeiro, só o que falta é lançado. Lançamento cancelado ou estornado
+    // bloqueia: a cobrança não vira "confirmada" com o caixa errado.
+    let entryPaidCents = 0;
     if (ch.entry_id) {
-      try {
+      const entry = db.prepare('SELECT status, amount_cents, discount_cents, paid_cents FROM fin_entries WHERE id = ?').get(ch.entry_id);
+      if (!entry || ['canceled', 'refunded'].includes(entry.status)) {
+        return res.status(409).json({
+          ok: false,
+          error: 'O lançamento desta cobrança está cancelado ou estornado. Reabra o lançamento no Financeiro antes de confirmar o Pix.',
+        });
+      }
+      const entryOpen = Math.max(0, Number(entry.amount_cents) - Number(entry.discount_cents) - Number(entry.paid_cents));
+      entryPaidCents = Math.min(payCents, entryOpen);
+    }
+
+    try {
+      db.exec('BEGIN');
+      if (entryPaidCents > 0) {
         registerEntryPayment(ch.entry_id, {
-          amount_cents: payCents,
+          amount_cents: entryPaidCents,
           method: 'pix',
           note: b.note || 'Confirmação manual auditável de Pix',
           actor: 'owner',
         });
-      } catch (err) {
-        return res.status(409).json({ ok: false, error: `Não foi possível registrar o pagamento no lançamento: ${err.message}` });
       }
+      db.prepare('UPDATE fin_pix_charges SET paid_cents = ?, status = ?, confirmed_at = ?, confirmation_source = ?, updated_at = ? WHERE id = ?').run(
+        nextPaid,
+        nextStatus,
+        nextStatus === 'confirmed' ? now : ch.confirmed_at,
+        String(b.source || 'manual'),
+        now,
+        ch.id
+      );
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ ok: false, error: `Não foi possível confirmar o Pix: ${err.message}` });
     }
-
-    db.prepare('UPDATE fin_pix_charges SET paid_cents = ?, status = ?, confirmed_at = ?, confirmation_source = ?, updated_at = ? WHERE id = ?').run(
-      nextPaid,
-      nextStatus,
-      nextStatus === 'confirmed' ? now : ch.confirmed_at,
-      String(b.source || 'manual'),
-      now,
-      ch.id
-    );
-    logFinanceAudit('pix_charge', ch.id, 'confirm', { actor: 'owner', after: { payCents, nextStatus } });
+    logFinanceAudit('pix_charge', ch.id, 'confirm', {
+      actor: 'owner',
+      after: { payCents, nextStatus, entryPaidCents, alreadyPaidInEntry: payCents - entryPaidCents },
+    });
     res.json({ ok: true, charge: { ...db.prepare('SELECT * FROM fin_pix_charges WHERE id = ?').get(ch.id), amountBrl: fromCents(ch.amount_cents), paidBrl: fromCents(nextPaid) } });
   });
 

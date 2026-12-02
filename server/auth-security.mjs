@@ -267,8 +267,30 @@ function isAllowedOrigin(origin, req) {
   }
 }
 
+// Origem cadastrada em algum site ativo do Rastreamento (campo "origens permitidas").
+function isTrackingSiteOrigin(origin) {
+  try {
+    const rows = db.prepare('SELECT allowed_origins FROM tracking_sites WHERE active = 1').all();
+    return rows.some((r) => String(r.allowed_origins || '').split(/[,\s]+/).includes(origin));
+  } catch {
+    return false;
+  }
+}
+
 export function strictCorsMiddleware(req, res, next) {
   const origin = req.headers.origin;
+  // /t/collect recebe eventos do SDK instalado nos sites dos clientes (outra origem). Sem estes
+  // cabeçalhos o navegador barra o envio. Só para origens cadastradas, e sem cookie (sem credenciais):
+  // a rota é pública e não dá acesso ao painel.
+  if (req.path === '/t/collect' && origin && isTrackingSiteOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-ZapFlow-Signature, X-ZapFlow-Timestamp');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Max-Age', '600');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    return next();
+  }
   if (origin && isAllowedOrigin(origin, req)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
