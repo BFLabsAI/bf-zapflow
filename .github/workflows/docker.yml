@@ -1,0 +1,99 @@
+# Monta a imagem Docker do ZapFlow, sobe o container e confere se o app responde.
+name: Docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  imagem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Montar a imagem
+        run: docker build -t zapflow .
+
+      - name: Subir o container
+        run: docker run -d --name zapflow -p 4180:4180 -v zapflow-data:/app/data zapflow
+
+      - name: Conferir que o ZapFlow abre
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4180/api/auth/status; then echo; break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:4180/api/auth/status | grep -q '"initialized"'
+          curl -fsS http://127.0.0.1:4180/ | grep -qi '<div id="root">'
+          echo "interface e API respondendo"
+
+      - name: Dados vão para o volume
+        run: |
+          docker exec zapflow ls -la /app/data
+          docker exec zapflow test -f /app/data/crm.sqlite
+          echo "banco criado em /app/data"
+
+      - name: Sobrevive a reinício
+        run: |
+          docker restart zapflow
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4180/api/auth/status >/dev/null && break; sleep 2; done
+          curl -fsS http://127.0.0.1:4180/api/auth/status
+
+      - name: Healthcheck do Docker
+        run: |
+          for i in $(seq 1 25); do
+            s=$(docker inspect -f '{{.State.Health.Status}}' zapflow)
+            echo "saúde: $s"; [ "$s" = healthy ] && exit 0; sleep 3
+          done
+          exit 1
+
+      - name: Logs (se algo falhar)
+        if: failure()
+        run: docker logs zapflow || true
+
+  node-antigo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: npm ci recusa Node 20 com mensagem clara
+        run: |
+          if npm ci > saida.txt 2>&1; then echo "deveria ter recusado"; cat saida.txt; exit 1; fi
+          cat saida.txt
+          grep -q "antigo demais para o ZapFlow" saida.txt
+
+  instalador:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: instalar.sh atualiza o Node e instala o ZapFlow
+        run: |
+          ./instalar.sh
+          export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh"
+          node -v
+          test -f dist/index.html
+
+  instalador-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: instalar.ps1 instala o ZapFlow
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File instalar.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path dist/index.html)) { exit 1 }
