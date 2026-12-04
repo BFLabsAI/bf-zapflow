@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, setSetting, uid } from './db.mjs';
+import { attachWaId } from './inbound.mjs';
 import { isWhatsAppReady, sendWhatsAppTextUnified as sendWhatsAppText } from './whatsapp-dispatcher.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -766,8 +767,9 @@ async function notifyContactAboutMeeting({ meeting, contact, kind, linkChanged =
       hash,
       meeting.id
     );
+    const agendaMsgId = uid('msg');
     db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-      uid('msg'),
+      agendaMsgId,
       contact.id,
       'ai',
       'Agenda · ZapFlow',
@@ -775,6 +777,7 @@ async function notifyContactAboutMeeting({ meeting, contact, kind, linkChanged =
       JSON.stringify({ meetingId: meeting.id, kind, meetUrl: meeting.meet_url || null, ...wa }),
       now
     );
+    attachWaId(agendaMsgId, wa);
     db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
     recordMeetingHistory(meeting.id, 'notification_sent', {
       actor: 'system',

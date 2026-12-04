@@ -69,7 +69,7 @@ try {
   // 4) Eco do que o próprio ZapFlow enviou (id devolvido no envio) não vira "enviada pelo celular".
   const alvo = await contato('5566900000302');
   const envio = (await api(`/api/contacts/${alvo.id}/send`, { method: 'POST', body: { text: 'Mensagem pelo ZapFlow' } })).json;
-  assert.ok(envio.messageId && envio.sent === true);
+  assert.ok(envio.messageId && envio.waMessageId && envio.sent === true);
   const idDoGateway = gw.requests.length; // o gateway devolveu FAKE<n>
   await postar(saida('5566900000302', `FAKE${idDoGateway}`, 'Mensagem pelo ZapFlow'));
   await espera(400);

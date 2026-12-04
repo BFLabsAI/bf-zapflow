@@ -163,7 +163,9 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
   const reason = notReadyReason(provider);
   if (reason) return { sent: false, provider, official, reason };
   const typing = opts.typing !== false;
-  return sendHumanized(digits, async () => lembrarEnvio(await postText(provider, digits, text)), {
+  // A fila e o reconhecimento do eco usam a mesma chave do inbound: o telefone normalizado.
+  return sendHumanized(normalizePhone(phone) || digits, async () => lembrarEnvio(await postText(provider, digits, text)), {
+    text,
     textLength: typing ? String(text).length : -1,
     sendPresence: presenceFor(provider, digits),
   }).catch((err) => ({ sent: false, provider, official, reason: err?.message || 'Erro ao enviar.' }));
@@ -182,7 +184,7 @@ export async function sendWhatsAppAudioUnified(phone, filePath) {
   }
   const reason = notReadyReason(provider);
   if (reason) return { sent: false, provider, official: false, reason: reason.replace('salvo na inbox local', 'áudio salvo na conversa local') };
-  return sendHumanized(digits, async () => {
+  return sendHumanized(normalizePhone(phone) || digits, async () => {
     const res = await sendBaileysAudio(digits, filePath);
     return lembrarEnvio({ sent: Boolean(res.sentViaWhatsApp), provider, official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) });
   }, { textLength: 40, presence: 'recording', sendPresence: presenceFor(provider, digits) }).catch((err) => ({ sent: false, provider, official: false, reason: err?.message || 'Erro ao enviar áudio.' }));

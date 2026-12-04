@@ -180,23 +180,33 @@ try { db.exec("ALTER TABLE agents ADD COLUMN skills_json TEXT NOT NULL DEFAULT '
 // Id da mensagem no WhatsApp/gateway em coluna própria, com índice ÚNICO: a mesma entrega repetida
 // (reenvio de webhook, reconexão) não consegue gravar duas vezes, mesmo em requisições simultâneas.
 // Mensagens sem id ficam com NULL (o SQLite aceita vários NULL em índice único).
-let colunaWaIdNova = false;
+// Tudo numa transação: se algo falhar no meio, a coluna não fica sem o backfill nem sem o índice.
+db.exec('BEGIN');
 try {
-  db.exec('ALTER TABLE messages ADD COLUMN wa_id TEXT');
-  colunaWaIdNova = true;
-} catch {}
-if (colunaWaIdNova) {
-  // Base antiga: copia o id que estava no JSON, só da primeira ocorrência (as repetidas ficam sem id).
-  db.exec(`
-    UPDATE messages SET wa_id = CAST(json_extract(meta_json, '$.waId') AS TEXT)
-    WHERE rowid IN (
-      SELECT MIN(rowid) FROM messages
-      WHERE json_extract(meta_json, '$.waId') IS NOT NULL AND json_extract(meta_json, '$.waId') != ''
-      GROUP BY CAST(json_extract(meta_json, '$.waId') AS TEXT)
-    )
-  `);
+  let colunaWaIdNova = false;
+  try {
+    db.exec('ALTER TABLE messages ADD COLUMN wa_id TEXT');
+    colunaWaIdNova = true;
+  } catch {}
+  if (colunaWaIdNova) {
+    // Base antiga: copia o id que estava no JSON, só da primeira ocorrência (as repetidas ficam sem id).
+    db.exec(`
+      UPDATE messages SET wa_id = CAST(json_extract(meta_json, '$.waId') AS TEXT)
+      WHERE rowid IN (
+        SELECT MIN(rowid) FROM messages
+        WHERE json_extract(meta_json, '$.waId') IS NOT NULL AND json_extract(meta_json, '$.waId') != ''
+        GROUP BY CAST(json_extract(meta_json, '$.waId') AS TEXT)
+      )
+    `);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_wa_id_unique ON messages (wa_id)');
+  db.exec('COMMIT');
+} catch (err) {
+  try {
+    db.exec('ROLLBACK');
+  } catch {}
+  throw err;
 }
-db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_wa_id_unique ON messages (wa_id)');
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);

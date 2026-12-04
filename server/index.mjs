@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, localDate, setSetting, uid } from './db.mjs';
 import { normalizePhone } from './phone.mjs';
-import { handleInboundMessage, recordOutgoingFromPhone, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation } from './inbound.mjs';
+import { handleInboundMessage, recordOutgoingFromPhone, attachWaId, findContactByPhone, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation } from './inbound.mjs';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
@@ -928,6 +928,8 @@ app.post('/api/contacts', (req, res) => {
   const id = uid('cnt');
   const now = new Date().toISOString();
   const cleanPhone = normalizePhone(phone) || String(phone).replace(/\D/g, '') || phone;
+  // Mesmo número escrito de outro jeito (com/sem o 9º dígito, com máscara) é o mesmo contato.
+  if (findContactByPhone(cleanPhone)) return res.status(400).json({ error: 'Já existe um contato com esse telefone.' });
   try {
     db.prepare(
       'INSERT INTO contacts (id, name, phone, stage, niche, deal_value, dossier_json, last_message_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -1004,6 +1006,7 @@ app.post('/api/contacts/:id/send-audio', async (req, res) => {
     JSON.stringify({ audioUrl: synth.audioUrl, transcription: text, voiceProvider: synth.provider, ...wa }),
     now
   );
+  attachWaId(mid, wa);
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   res.json({ ok: true, ...withLegacyAlias(wa), messageId: mid, audioUrl: synth.audioUrl, provider: synth.provider, whatsappProvider: wa.provider });
 });
@@ -1032,10 +1035,11 @@ app.post('/api/contacts/:id/pix', async (req, res) => {
   db.prepare(
     'INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(mid, contact.id, 'human', 'Cobrança Pix', msgBody, JSON.stringify({ pix, ...wa }), now);
+  attachWaId(mid, wa);
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   // Cobrança mandada pelo atendente: ele está na conversa, a IA não responde por cima.
   const aiPausedUntil = pauseAutomation(contact.id);
-  res.json({ ok: true, messageId: mid, pix, aiPausedUntil, ...withLegacyAlias(wa) });
+  res.json({ ok: true, ...withLegacyAlias(wa), messageId: mid, waMessageId: wa.messageId || null, pix, aiPausedUntil });
 });
 
 app.post('/api/contacts/:id/send', async (req, res) => {
@@ -1061,10 +1065,11 @@ app.post('/api/contacts/:id/send', async (req, res) => {
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     mid, contact.id, 'human', 'Você', text, JSON.stringify(wa), now
   );
+  attachWaId(mid, wa);
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   // O atendente assumiu: a IA e as regras param neste contato por um tempo (configurável).
   const aiPausedUntil = pauseAutomation(contact.id);
-  res.json({ ok: true, messageId: mid, aiPausedUntil, ...withLegacyAlias(wa) });
+  res.json({ ok: true, ...withLegacyAlias(wa), messageId: mid, waMessageId: wa.messageId || null, aiPausedUntil });
 });
 
 // Pausar ou devolver a conversa para a automação (botão na conversa).
@@ -1103,6 +1108,7 @@ app.post('/api/contacts/:id/audio-upload', async (req, res) => {
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     mid, contact.id, sender, sender === 'human' ? 'Sua voz (Microfone)' : contact.name, 'Áudio gravado no microfone', JSON.stringify(meta), now
   );
+  if (sender === 'human') attachWaId(mid, wa);
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   res.json({ ok: true, messageId: mid, audioUrl, wa: withLegacyAlias(wa) });
 });
@@ -1243,9 +1249,11 @@ app.post('/api/contacts/:id/followup', async (req, res) => {
   const text = String(req.body?.text || '').trim() || (await buildFollowupText(contact)).text;
   const wa = await sendWhatsAppText(contact.phone, text);
   const now = new Date().toISOString();
+  const followupId = uid('msg');
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    uid('msg'), contact.id, 'ai', 'Lia · Follow-up & Marketing', text, JSON.stringify(wa), now
+    followupId, contact.id, 'ai', 'Lia · Follow-up & Marketing', text, JSON.stringify(wa), now
   );
+  attachWaId(followupId, wa);
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   res.json({ ok: true, text, ...withLegacyAlias(wa) });
 });
@@ -1618,9 +1626,11 @@ app.post('/api/proposals/:id/send', async (req, res) => {
   if (!wa.sent) return res.status(409).json({ ok: false, error: wa.reason || 'WhatsApp não conectado.', ...withLegacyAlias(wa) });
   const now = new Date().toISOString();
   db.prepare("UPDATE proposals SET status = 'sent' WHERE id = ?").run(prop.id);
+  const propMsgId = uid('msg');
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    uid('msg'), contact.id, 'ai', 'Marcos · Oferta & Proposta', prop.content_md, JSON.stringify({ proposalId: prop.id, ...wa }), now
+    propMsgId, contact.id, 'ai', 'Marcos · Oferta & Proposta', prop.content_md, JSON.stringify({ proposalId: prop.id, ...wa }), now
   );
+  attachWaId(propMsgId, wa);
   res.json({ ok: true, ...withLegacyAlias(wa) });
 });
 

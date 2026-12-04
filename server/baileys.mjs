@@ -245,6 +245,7 @@ export async function connectWhatsApp() {
             send: async (text) => {
               if (!sock || status !== 'connected') return { sent: false, reason: 'WhatsApp não conectado (salvo na inbox local).' };
               const sent = await sendHumanized(phone, () => rawSend(remoteJid, { text }), {
+                text,
                 textLength: text.length,
                 sendPresence: (state) => presenceToJid(remoteJid, state),
               });

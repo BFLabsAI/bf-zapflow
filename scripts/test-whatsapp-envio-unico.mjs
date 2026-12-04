@@ -22,8 +22,18 @@ try {
   assert.equal(envio.json.sent, true);
   assert.equal(envio.json.provider, 'evolution');
   assert.equal(envio.json.official, false);
-  assert.equal(envio.json.messageId, 'FAKE1', 'id da mensagem devolvido pelo gateway');
+  assert.equal(envio.json.waMessageId, 'FAKE1', 'id da mensagem devolvido pelo gateway');
   assert.equal(envio.json.sentViaWhatsApp, true, 'alias antigo mantido para o front');
+
+  // O envio manual grava o id do WhatsApp na mensagem (o eco dela, mesmo após reiniciar, é reconhecido)
+  const msgs = (await api(`/api/contacts/${contato.id}/messages`)).json;
+  assert.equal(msgs.find((m) => m.id === envio.json.messageId).wa_id, 'FAKE1', 'wa_id gravado no envio manual');
+
+  // Mesmo número escrito de outro jeito (máscara) é o mesmo contato
+  const dup = await api('/api/contacts', { method: 'POST', body: { name: 'Rita 2', phone: '+55 (66) 90000-0101' } });
+  assert.equal(dup.status, 400, 'contato duplicado recusado');
+  const dupCliente = await api('/api/customers', { method: 'POST', body: { name: 'Rita 3', phone: '5566900000101' } });
+  assert.equal(dupCliente.status, 409, 'cliente duplicado recusado');
 
   // Proposta: antes dava 409 para qualquer provedor que não fosse o Baileys
   const prop = (await api('/api/proposals', { method: 'POST', body: { contact_id: contato.id, title: 'Proposta', content_md: 'Valor: R$ 100', amount: 100 } })).json.proposal;

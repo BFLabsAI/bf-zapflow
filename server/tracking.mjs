@@ -3,6 +3,8 @@
 // -> primeira mensagem do cliente contém o código -> lead atribuído à campanha (first-touch).
 import crypto from 'node:crypto';
 import { db, getSetting, setSetting, uid } from './db.mjs';
+import { normalizePhone } from './phone.mjs';
+import { findContactByPhone } from './inbound.mjs';
 import { recordTouchpoint } from './tracking-v3.mjs';
 import { registerTrackingV3Routes } from './tracking-routes-v3.mjs';
 
@@ -405,9 +407,9 @@ export function registerTrackingRoutes(app, { getConnectedNumber } = {}) {
   app.post('/api/customers', (req, res) => {
     const b = req.body || {};
     const name = String(b.name || '').trim();
-    const phone = String(b.phone || '').replace(/\D/g, '');
+    const phone = normalizePhone(b.phone);
     if (!name || !phone) return res.status(400).json({ error: 'Nome e telefone são obrigatórios.' });
-    if (db.prepare('SELECT 1 FROM contacts WHERE phone = ?').get(phone)) return res.status(409).json({ error: 'Já existe um contato com esse telefone.' });
+    if (findContactByPhone(phone)) return res.status(409).json({ error: 'Já existe um contato com esse telefone.' });
     const id = uid('cnt');
     const now = new Date().toISOString();
     db.prepare(

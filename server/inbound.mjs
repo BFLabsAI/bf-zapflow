@@ -4,7 +4,7 @@
 import { db, getSetting, setSetting, uid } from './db.mjs';
 import { processIncomingMessage } from './ai.mjs';
 import { normalizePhone, phoneVariants } from './phone.mjs';
-import { wasSentByZapFlow } from './whatsapp-send-queue.mjs';
+import { wasSentByZapFlow, rememberSentId, consumePendingSend } from './whatsapp-send-queue.mjs';
 
 const FUSO = 'America/Sao_Paulo';
 
@@ -173,6 +173,20 @@ function recordSendResult(messageId, result) {
 }
 
 /**
+ * Grava o id do WhatsApp (wa_id) numa mensagem que o ZapFlow enviou, para que o eco "fromMe" dela,
+ * mesmo depois de reiniciar, seja reconhecido. Se o eco chegou antes e já virou "enviada pelo celular",
+ * essa linha duplicada é removida. Conflito de id no índice único é ignorado.
+ */
+export function attachWaId(messageId, result) {
+  const waId = result?.sent ? result.messageId || result.waId || null : null;
+  if (!messageId || !waId) return;
+  db.prepare("DELETE FROM messages WHERE wa_id = ? AND id != ? AND json_extract(meta_json, '$.fromPhone') = 1").run(String(waId), messageId);
+  try {
+    db.prepare("UPDATE messages SET wa_id = ?, meta_json = json_set(meta_json, '$.waId', ?) WHERE id = ?").run(String(waId), String(waId), messageId);
+  } catch {}
+}
+
+/**
  * Mensagem que o atendente mandou direto do celular (fora do ZapFlow). Entra na conversa como
  * resposta humana e pausa a automação neste contato, como quando se responde pelo ZapFlow.
  * Só para contato que já existe: conversa pessoal do número não vira lead.
@@ -184,6 +198,12 @@ export function recordOutgoingFromPhone({ phone, text, waId }) {
   if (!clean || !body) return null;
   // Mensagem que o próprio ZapFlow acabou de enviar volta como eco: não é "enviada pelo celular".
   if (waId && wasSentByZapFlow(waId)) return { duplicate: true, echo: true };
+  // Eco que chegou antes de o envio devolver o id (ou sem id): reconhece pelo destinatário + texto
+  // de um envio feito pelo ZapFlow há pouco. Só o que NÃO casa é resposta do atendente no celular.
+  if (consumePendingSend(clean, body)) {
+    if (waId) rememberSentId(waId); // a reentrega do mesmo eco também é reconhecida pelo id
+    return { duplicate: true, echo: true };
+  }
   const contact = findContactByPhone(phone);
   if (!contact) return { ignored: true };
   const now = new Date().toISOString();
