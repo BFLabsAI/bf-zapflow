@@ -109,7 +109,10 @@ export function isCrmish(question) {
   return (
     /\b(lead|leads|cliente|clientes|funil|pipeline|campanha|campanhas|utm|pedido|conversa|whatsapp|inbox|agente|atencao|atenção|obje[cç]|abandon|negoci|fernanda|mariana|contato|crm|oportun|vendas?|proposta|instagram|analise|análise|operacao|operação|aprend|agenda|reuni|compromisso|tracking|rastre|deal|origem|recuper|perdendo|convert|jornada|investig|plano de acao|plano de ação|dinheiro|roas|cpa|cpl|cpc|trafego|tráfego|anuncio|anúncio|palavra-chave|palavras-chave|relatorio|relatório|atribuicao|atribuição|coorte|orcamento|orçamento|divergencia|divergência|vazamento|desperdicio|desperdício|google ads|meta ads)\b/.test(
       l
-    ) || /como (ta|tá|esta|está)/.test(l)
+    ) ||
+    // plurais e termos de atendimento que o \b acima não pega (ex.: "contatos", "mensagens")
+    /\b(contatos|conversas|pedidos|propostas|reunioes|reuniões|mensage\w*|msgs?|atendiment\w*|respondid\w*|recebi\w*)\b/.test(l) ||
+    /como (ta|tá|esta|está)/.test(l)
   );
 }
 
