@@ -1,5 +1,5 @@
 import React, { Fragment } from 'react';
-import { Bot, Sparkles } from 'lucide-react';
+import { Bot, FlaskConical, Sparkles } from 'lucide-react';
 
 /**
  * Peças da conversa no formato do WhatsApp (vindas do Garimpo): fundo bege/escuro,
@@ -63,6 +63,15 @@ export function EtiquetaAutomatica() {
   return (
     <span className="wa-etiqueta wa-etiqueta-auto">
       <Bot size={12} /> Resposta automática
+    </span>
+  );
+}
+
+/** Mensagem do modo teste: só existe no ZapFlow, não foi para o WhatsApp. */
+export function EtiquetaTeste() {
+  return (
+    <span className="wa-etiqueta wa-etiqueta-auto" title="Simulação: não foi enviada pelo WhatsApp">
+      <FlaskConical size={12} /> Teste
     </span>
   );
 }

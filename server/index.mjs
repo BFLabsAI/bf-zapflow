@@ -1069,11 +1069,15 @@ app.post('/api/contacts/:id/send', async (req, res) => {
   const now = new Date().toISOString();
   if (mode === 'simulate_client') {
     const cid = uid('msg');
-    db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, created_at) VALUES (?, ?, ?, NULL, ?, ?)').run(
-      cid, contact.id, 'client', text, now
+    // Teste: escrito COMO O CLIENTE, nada vai pro WhatsApp. Fica marcado para a conversa mostrar "Teste".
+    db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?)').run(
+      cid, contact.id, 'client', text, JSON.stringify({ simulado: true }), now
     );
     db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
     const aiReply = await processIncomingMessage(contact.id, text);
+    if (aiReply?.messageId) {
+      db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.simulado', json('true')) WHERE id = ?").run(aiReply.messageId);
+    }
     return res.json({ ok: true, simulated: true, aiReply });
   }
 

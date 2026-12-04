@@ -71,7 +71,7 @@ import type { SystemSubTab } from './components/ConnectionsHub';
 import { copyToClipboard } from './lib/clipboard';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { AutoReplyPanel } from './components/AutoReplyPanel';
-import { TextoWhatsapp, Selo, EtiquetaAutomatica, EtiquetaIa, rotuloDia, mesmoDia, hora as horaWa } from './components/WhatsAppChat';
+import { TextoWhatsapp, Selo, EtiquetaAutomatica, EtiquetaIa, EtiquetaTeste, rotuloDia, mesmoDia, hora as horaWa } from './components/WhatsAppChat';
 import { AuthGate, type AuthUser } from './components/AuthGate';
 import {
   openDailyCloseExecutiveReport,
@@ -231,7 +231,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [composerText, setComposerText] = useState('');
   const composerRef = useRef<HTMLInputElement>(null);
-  const [sendMode, setSendMode] = useState<'human' | 'simulate_client'>('simulate_client');
+  const [sendMode, setSendMode] = useState<'human' | 'simulate_client'>('human');
   const [sending, setSending] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -691,6 +691,7 @@ export default function App() {
   const openContactRef = useRef(selectedContactId);
   useEffect(() => {
     openContactRef.current = selectedContactId;
+    setSendMode('human'); // trocar de conversa sempre volta para o envio real; o teste é escolha explícita
   }, [selectedContactId]);
 
   const loadMessages = async (cid: string) => {
@@ -879,7 +880,7 @@ export default function App() {
       // Só limpa depois de salvo, e só se a pessoa não começou a digitar outra coisa.
       setComposerText((cur) => (cur === text ? '' : cur));
       await Promise.all([loadMessages(selectedContact.id), loadBootstrap()]);
-      if (out.simulated) showToast(`Respondido por ${out.aiReply?.agentName || 'Agente IA'}`);
+      if (out.simulated) showToast(`Teste: nada foi enviado ao WhatsApp. ${out.aiReply?.agentName || 'A IA'} respondeu só aqui.`);
       else showToast(out.sentViaWhatsApp ? 'Mensagem enviada no WhatsApp' : 'Salvo na conversa (ligue o QR para envio real)');
     } catch (err) {
       showToast(`Não foi possível enviar (${err instanceof Error ? err.message : 'erro de rede'}). O texto continua no campo.`);
@@ -1968,8 +1969,9 @@ export default function App() {
                           <div className={`msg-row ${m.sender} ${primeira ? 'is-first' : ''}`}>
                             <div className="msg-stack">
                               <div className={`balao ${m.sender}`}>
-                                {(primeira || auto) && (
+                                {(primeira || auto || Boolean((m.meta as any)?.simulado)) && (
                                   <div className="balao-head">
+                                    {Boolean((m.meta as any)?.simulado) && <EtiquetaTeste />}
                                     {auto && <EtiquetaAutomatica />}
                                     {m.sender === 'ai' && !auto && <EtiquetaIa />}
                                     <span className="balao-autor">
@@ -2081,7 +2083,7 @@ export default function App() {
                               uploadingMedia
                                 ? 'Processando mídia...'
                                 : sendMode === 'simulate_client'
-                                  ? 'Digite, cole uma foto (Ctrl+V) ou grave sua voz...'
+                                  ? 'TESTE: você escreve como o cliente; nada vai pro WhatsApp'
                                   : 'Escreva no WhatsApp, envie foto ou grave sua voz...'
                             }
                             value={composerText}
@@ -2137,7 +2139,7 @@ export default function App() {
                             className={`composer-mode-pill ${sendMode === 'simulate_client' ? 'on' : ''}`}
                             onClick={() => setSendMode('simulate_client')}
                           >
-                            Simular cliente
+                            Teste (como cliente)
                           </button>
                           <button
                             type="button"
