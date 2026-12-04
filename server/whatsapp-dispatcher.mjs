@@ -226,14 +226,16 @@ export async function refreshWhatsAppStatusUnified() {
 
 /** Botão "Gerar QR Code": inicia a sessão da WuzAPI (os demais provedores não têm sessão aqui). */
 export async function connectWhatsAppUnified() {
-  if (getActiveWhatsAppProvider() === 'wuzapi') await connectWuzapi();
-  return getWhatsAppStatusUnified();
+  if (getActiveWhatsAppProvider() !== 'wuzapi') return getWhatsAppStatusUnified();
+  const r = await connectWuzapi();
+  return { ...(await getWhatsAppStatusUnified()), ok: r?.ok !== false, error: r?.error || null };
 }
 
 /** wipe=true desvincula o aparelho (a próxima conexão pede novo QR). */
 export async function disconnectWhatsAppUnified({ wipe = false } = {}) {
-  if (getActiveWhatsAppProvider() === 'wuzapi') await disconnectWuzapi({ logout: wipe });
-  return getWhatsAppStatusUnified();
+  if (getActiveWhatsAppProvider() !== 'wuzapi') return getWhatsAppStatusUnified();
+  const r = await disconnectWuzapi({ logout: wipe });
+  return { ...(await getWhatsAppStatusUnified()), ok: r?.ok !== false, error: r?.error || null };
 }
 
 export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage, onOutgoingFromPhone }) {

@@ -47,7 +47,13 @@ export async function startFakeWuzapi() {
         state.hmac = body?.hmac_key || '';
         return ok({ Details: 'ok' });
       }
-      if (route === 'POST /session/disconnect' || route === 'POST /session/logout') {
+      // Como o gateway real: desconectar mantém o pareamento; logout só com a sessão ligada e apaga o pareamento.
+      if (route === 'POST /session/disconnect') {
+        state.connected = false;
+        return ok({ Details: 'ok' });
+      }
+      if (route === 'POST /session/logout') {
+        if (!state.connected) return envelope(res, 500, { code: 500, success: false, error: 'no session' });
         state.connected = false;
         state.loggedIn = false;
         return ok({ Details: 'ok' });

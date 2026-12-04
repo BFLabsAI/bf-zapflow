@@ -84,8 +84,12 @@ try {
   await api('/api/whatsapp/disconnect', { method: 'POST', body: { wipe: false } });
   assert.equal(pedidos('/session/disconnect').length, 1);
   assert.equal(pedidos('/session/logout').length, 0);
-  await api('/api/whatsapp/disconnect', { method: 'POST', body: { wipe: true } });
+  // Desvincular com a sessão desligada: liga antes (o gateway recusa logout desconectado) e desvincula de verdade.
+  gw.state.loggedIn = true;
+  const desv = await api('/api/whatsapp/disconnect', { method: 'POST', body: { wipe: true } });
   assert.equal(pedidos('/session/logout').length, 1);
+  assert.equal(desv.json.ok, true, JSON.stringify(desv.json));
+  assert.equal(gw.state.loggedIn, false);
 
   // 5) Evento "Connected" do webhook: a tela passa a mostrar conectado, com a conta, sem esperar novo polling.
   await api('/api/whatsapp/connect', { method: 'POST' });
