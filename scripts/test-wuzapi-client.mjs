@@ -18,7 +18,7 @@ function fakeFetch(routes) {
     calls.push({ method: init.method, path: u.pathname, headers: init.headers, body });
     const r = routes[`${init.method} ${u.pathname}`];
     if (!r) return json(404, { code: 404, success: false, error: 'rota' });
-    return typeof r === 'function' ? r(body) : r;
+    return typeof r === 'function' ? r(body) : r.clone();
   };
   fn.calls = calls;
   return fn;
@@ -108,12 +108,16 @@ const ok = (data) => json(200, { code: 200, success: true, data });
   assert.deepEqual(t, { sent: true, provider: 'wuzapi', official: false, messageId: 'M1' });
   assert.deepEqual(f.calls.map((c) => c.path), ['/chat/presence', '/chat/presence', '/chat/send/text']);
   assert.equal(slept.length, 1);
+  const before = f.calls.length;
+  await p.sendAudio('5566999990000', Buffer.from('OggS-x'), { typing: false });
+  assert.deepEqual(f.calls.slice(before).map((c) => c.path), ['/chat/send/audio'], 'typing:false no áudio não manda presença');
+  assert.equal(slept.length, 1, 'nem espera');
   await p.sendText('5566999990000', 'sem digitar', { typing: false });
   assert.equal(f.calls.filter((c) => c.path === '/chat/presence').length, 2, 'typing=false não manda presença');
 
   const a = await p.sendAudio('5566999990000', Buffer.from('ID3-mp3'));
   assert.deepEqual(a, { sent: true, provider: 'wuzapi', official: false, messageId: 'M2' });
-  const audioCall = f.calls.find((c) => c.path === '/chat/send/audio');
+  const audioCall = f.calls.filter((c) => c.path === '/chat/send/audio').at(-1);
   assert.equal(audioCall.body.Audio, `data:audio/ogg;base64,${Buffer.from('OggS-convertido').toString('base64')}`);
 
   assert.deepEqual(await p.getStatus(), { status: 'connected', qrDataUrl: null, connectedUser: { id: '5566999990000:3@s.whatsapp.net', name: 'WhatsApp Conectado' }, lastError: null });

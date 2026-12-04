@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { parseWebhook, validateWebhook } from '../server/providers/wuzapi/webhook.mjs';
@@ -37,6 +38,12 @@ const msgEvent = (i, message, extra = {}) => ({ type: 'Message', event: { Info: 
   assert.equal(validateWebhook({ ...base, headers: {} }).ok, false, 'sem assinatura');
   assert.equal(validateWebhook({ ...base, rawBody: Buffer.from(raw + ' '), headers: { 'x-hmac-signature': sig } }).ok, false, 'corpo alterado');
   assert.equal(validateWebhook({ rawBody: raw, token: 'abc', query: { token: 'abc' } }).ok, true, 'sem segredo HMAC, não exige assinatura');
+  // Falha fechado: sem token configurado, nada passa (nem com HMAC válido).
+  assert.equal(validateWebhook({}).ok, false);
+  assert.equal(validateWebhook().ok, false);
+  assert.equal(validateWebhook({ rawBody: raw, query: { token: 'abc' } }).ok, false, 'sem token configurado');
+  assert.equal(validateWebhook({ rawBody: raw, hmacSecret: secret, headers: { 'x-hmac-signature': sig } }).ok, false, 'só HMAC, sem token configurado');
+  assert.equal(validateWebhook({ rawBody: raw, token: '', query: { token: '' } }).ok, false, 'token vazio');
 }
 
 // Texto e extendedText
@@ -121,29 +128,50 @@ const msgEvent = (i, message, extra = {}) => ({ type: 'Message', event: { Info: 
   assert.equal(form.text, 'via form');
 }
 
-// Download de mídia (fetch falso, diretório temporário)
+// Download de mídia (safeFetch falso para o caminho feliz; o porteiro real para provar o bloqueio de SSRF)
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wuzapi-media-'));
   const bytes = Buffer.from('OggS-audio-de-teste');
-  const fetchOk = async () => new Response(bytes, { status: 200, headers: { 'content-length': String(bytes.length) } });
-  const saved = await downloadMedia({ id: '3EB0/../A1', url: 'https://r2/x', mimeType: 'audio/ogg; codecs=opus' }, { dir, fetch: fetchOk });
-  assert.equal(saved.file, 'wa_3EB0A1.ogg', 'id é sanitizado, extensão vem do mime');
-  assert.equal(saved.url, '/api/media/wa_3EB0A1.ogg');
+  const sf = (body, status = 200) => async () => ({ res: new Response(body, { status }), url: 'x' });
+  const saved = await downloadMedia({ id: '3EB0/../A1', url: 'https://r2.example/x', mimeType: 'audio/ogg; codecs=opus' }, { dir, safeFetch: sf(bytes) });
+  assert.match(saved.file, /^wa_3EB0A1-[0-9a-f]{8}\.ogg$/, 'id sanitizado + hash, extensão do mime');
+  assert.equal(saved.url, `/api/media/${saved.file}`);
   assert.deepEqual(fs.readFileSync(path.join(dir, saved.file)), bytes);
 
-  const pdf = await downloadMedia({ id: 'D1', url: 'https://r2/y', mimeType: '', fileName: 'proposta.PDF' }, { dir, fetch: fetchOk });
-  assert.equal(pdf.file, 'wa_D1.pdf');
+  // ids que sanitizam igual não colidem
+  const c1 = await downloadMedia({ id: 'a/b', url: 'https://r2/x', mimeType: 'image/png' }, { dir, safeFetch: sf('1') });
+  const c2 = await downloadMedia({ id: 'ab', url: 'https://r2/x', mimeType: 'image/png' }, { dir, safeFetch: sf('2') });
+  assert.notEqual(c1.file, c2.file);
 
-  const big = async () => new Response('x', { status: 200, headers: { 'content-length': String(26 * 1024 * 1024) } });
-  await assert.rejects(downloadMedia({ id: 'B1', url: 'https://r2/z', mimeType: 'image/jpeg' }, { dir, fetch: big }), MediaTooLargeError);
-  assert.ok(!fs.existsSync(path.join(dir, 'wa_B1.jpg')), 'mídia grande não é gravada');
+  // extensão nunca vem do fileName do remetente
+  for (const [fileName, mimeType] of [['x.html', ''], ['x.svg', 'image/svg+xml'], ['x.php', 'text/html'], ['x.js', 'application/javascript']]) {
+    const r = await downloadMedia({ id: 'X1', url: 'https://r2/x', mimeType, fileName }, { dir, safeFetch: sf('<script>') });
+    assert.match(r.file, /\.bin$/, `${fileName} (${mimeType || 'sem mime'}) vira .bin`);
+  }
+  const pdf = await downloadMedia({ id: 'D1', url: 'https://r2/y', mimeType: 'application/pdf', fileName: 'p.html' }, { dir, safeFetch: sf('%PDF') });
+  assert.match(pdf.file, /\.pdf$/);
 
-  // sem content-length, o limite vale durante o stream
-  const stream = async () => new Response(Buffer.alloc(2048), { status: 200 });
-  await assert.rejects(downloadMedia({ id: 'B2', url: 'https://r2/z', mimeType: 'image/jpeg' }, { dir, fetch: stream, maxBytes: 1024 }), MediaTooLargeError);
+  // limite de 25 MB ("grande demais" do porteiro vira MediaTooLargeError)
+  const tooBig = async () => { throw new Error('Resposta grande demais (limite de 25600 KB).'); };
+  await assert.rejects(downloadMedia({ id: 'B1', url: 'https://r2/z', mimeType: 'image/jpeg' }, { dir, safeFetch: tooBig }), MediaTooLargeError);
+  await assert.rejects(downloadMedia({ id: 'E1', url: 'https://r2/z' }, { dir, safeFetch: sf('', 403) }), /HTTP 403/);
 
-  await assert.rejects(downloadMedia({ id: 'E1', url: 'https://r2/z' }, { dir, fetch: async () => new Response('', { status: 403 }) }), /HTTP 403/);
-  await assert.rejects(downloadMedia({ id: 'E2', url: 'file:///etc/passwd' }, { dir, fetch: fetchOk }), /inválida/);
+  // SSRF com o porteiro real: loopback, localhost, metadata da nuvem e file:// são recusados
+  let hits = 0;
+  const internal = http.createServer((req, res) => { hits += 1; res.end('segredo-interno'); }).listen(0, '127.0.0.1');
+  await new Promise((r) => internal.once('listening', r));
+  const { port } = internal.address();
+  for (const [i, url] of [`http://127.0.0.1:${port}/x`, 'http://localhost/x', 'http://169.254.169.254/latest/meta-data', 'file:///etc/passwd'].entries()) {
+    await assert.rejects(downloadMedia({ id: `S${i}`, url, mimeType: 'image/png' }, { dir }), /./, url);
+  }
+  // redirect 302 de um servidor "externo" para o interno: o porteiro confere cada salto
+  const redirector = http.createServer((req, res) => { res.writeHead(302, { Location: `http://127.0.0.1:${port}/x` }).end(); }).listen(0, '127.0.0.1');
+  await new Promise((r) => redirector.once('listening', r));
+  await assert.rejects(downloadMedia({ id: 'S9', url: `http://127.0.0.1:${redirector.address().port}/r`, mimeType: 'image/png' }, { dir }), /./);
+  redirector.close();
+  assert.equal(hits, 0, 'o servidor interno nunca foi contatado');
+  internal.close();
+  assert.ok(!fs.readdirSync(dir).some((f) => /^wa_S\d/.test(f)), 'nada gravado nas tentativas de SSRF');
 
   const b64 = await downloadMedia({ id: 'C1', base64: bytes.toString('base64'), mimeType: 'audio/ogg' }, { dir });
   assert.equal(b64.bytes, bytes.length);

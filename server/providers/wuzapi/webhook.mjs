@@ -13,12 +13,15 @@ export function safeEqual(a, b) {
   return crypto.timingSafeEqual(sha(a), sha(b));
 }
 
-/** @returns {{ok: true} | {ok: false, status: number, reason: string}} */
-export function validateWebhook({ rawBody, headers = {}, query = {}, token, hmacSecret }) {
-  if (token) {
-    const given = query.token || headers.token || headers['x-zapflow-token'] || '';
-    if (!given || !safeEqual(given, token)) return { ok: false, status: 401, reason: 'Token do webhook inválido.' };
-  }
+/**
+ * Falha fechado: sem `token` configurado o webhook é recusado (nunca aceita "porque não há segredo").
+ * Com `hmacSecret`, a assinatura também é obrigatória.
+ * @returns {{ok: true} | {ok: false, status: number, reason: string}}
+ */
+export function validateWebhook({ rawBody, headers = {}, query = {}, token, hmacSecret } = {}) {
+  if (!token) return { ok: false, status: 503, reason: 'Webhook sem token configurado: recusado.' };
+  const given = query.token || headers.token || headers['x-zapflow-token'] || '';
+  if (!given || !safeEqual(given, token)) return { ok: false, status: 401, reason: 'Token do webhook inválido.' };
   if (hmacSecret) {
     const sig = String(headers['x-hmac-signature'] || '').trim().toLowerCase();
     if (!sig) return { ok: false, status: 401, reason: 'Assinatura x-hmac-signature ausente.' };

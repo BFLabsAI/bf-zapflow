@@ -44,7 +44,11 @@ export function createWuzapiProvider(cfg) {
   return {
     client,
 
-    /** @param {{typing?: boolean, id?: string}} [opts] typing=false: mensagem escrita por uma pessoa, sem simular digitação. */
+    /**
+     * typing=false desliga presença e espera (nenhuma chamada extra). A integração com o dispatcher usa
+     * typing:false, porque o sendHumanized dele já cuida de "digitando..." e do intervalo.
+     * @param {{typing?: boolean, id?: string}} [opts]
+     */
     async sendText(phoneOrJid, text, { typing = true, id } = {}) {
       const dest = toDestination(phoneOrJid);
       if (!dest || !text) return { sent: false, provider: 'wuzapi', official: false, reason: 'Telefone ou mensagem vazios.' };
@@ -60,16 +64,18 @@ export function createWuzapiProvider(cfg) {
       }
     },
 
-    /** @param {Buffer|string} audio Buffer ou caminho do arquivo (mp3 do TTS ou ogg); mp3 é convertido para ogg/opus. */
-    async sendAudio(phoneOrJid, audio, { id } = {}) {
+    /** @param {Buffer|string} audio Buffer ou caminho do arquivo (mp3 do TTS ou ogg); mp3 vira ogg/opus. typing=false: sem "gravando áudio...". */
+    async sendAudio(phoneOrJid, audio, { typing = true, id } = {}) {
       const dest = toDestination(phoneOrJid);
       if (!dest || !audio) return { sent: false, provider: 'wuzapi', official: false, reason: 'Telefone ou áudio vazios.' };
       try {
         let buf = Buffer.isBuffer(audio) ? audio : fs.readFileSync(audio);
         if (!isOgg(buf)) buf = await convertAudio(buf);
-        await presence(dest, 'composing', 'audio');
-        await sleep(1000);
-        await presence(dest, 'paused', 'audio');
+        if (typing) {
+          await presence(dest, 'composing', 'audio');
+          await sleep(1000);
+          await presence(dest, 'paused', 'audio');
+        }
         return ok(await client.sendAudio(dest, `data:audio/ogg;base64,${buf.toString('base64')}`, { ptt: true, mimetype: 'audio/ogg; codecs=opus', id }));
       } catch (err) {
         return fail(err);
