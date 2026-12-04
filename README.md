@@ -100,6 +100,8 @@ Duas formas de conectar, em **Configurações → Conexões**:
 | **QR Code (WuzAPI) — não oficial** | Pareia um número comum lendo o QR dentro do ZapFlow (Conexões → WhatsApp → WhatsApp (WuzAPI)). A sessão fica na WuzAPI da BF Labs (container na mesma rede do ZapFlow, `http://wuzapi:8080`); o ZapFlow cadastra o webhook assinado (HMAC) em `/api/whatsapp/webhook/wuzapi`. | Começar rápido, sem conta Meta. |
 | **API oficial (Meta Cloud API)** | Envio via `graph.facebook.com/v21.0/{phone-number-id}/messages`. Webhook em `/api/whatsapp/webhook` (verificação `hub.verify_token` + assinatura `X-Hub-Signature-256` conferida sobre o corpo cru). | Operação com número verificado. |
 
+> **Requisito do gateway:** a WuzAPI precisa rodar com `WEBHOOK_FORMAT=json`. O formato `form` não é suportado: o ZapFlow responde 415 e mostra o aviso em Conexões. Ao salvar a configuração, o ZapFlow reaplica webhook e segredo HMAC no gateway (sem novo QR); se não conseguir, a tela pede para reconectar.
+
 > ⚠️ **O QR Code (WuzAPI) não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta: disparo em massa ou automação agressiva pode bloquear o número. Para CRM em produção use a API oficial; o QR serve para testar ou para volume baixo num número secundário.
 
 O mesmo webhook aceita payloads de Evolution, Z-API, UAZAPI e WAHA.

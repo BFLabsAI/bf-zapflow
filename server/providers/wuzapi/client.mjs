@@ -95,6 +95,21 @@ export function createWuzapiClient({ baseUrl, token, timeoutMs = 15_000, fetch: 
     setWebhook(url, events = DEFAULT_EVENTS) {
       return post('/webhook', { webhookurl: url, events });
     },
+    /**
+     * Quais destes números estão no WhatsApp e com qual JID (POST /user/check; o gateway devolve o JSON como texto).
+     * @returns {Promise<{query: string, isIn: boolean, jid: string}[]>}
+     */
+    async checkUser(phones) {
+      let d = await post('/user/check', { Phone: phones });
+      if (typeof d === 'string') {
+        try {
+          d = JSON.parse(d);
+        } catch {
+          d = null;
+        }
+      }
+      return (d?.Users || []).map((u) => ({ query: String(u.Query || ''), isIn: Boolean(u.IsInWhatsapp), jid: String(u.JID || '') }));
+    },
     /** O gateway exige segredo com pelo menos 32 caracteres. */
     setHmac(secret) {
       if (String(secret || '').length < 32) throw new WuzapiError('WuzAPI: o segredo HMAC precisa ter pelo menos 32 caracteres.', { kind: 'invalid' });

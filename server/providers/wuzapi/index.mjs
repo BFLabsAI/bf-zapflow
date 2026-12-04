@@ -26,6 +26,7 @@ export function createWuzapiProvider(cfg) {
   const sleep = cfg.sleep || defaultSleep;
   const convertAudio = cfg.convertAudio || mp3ToOggOpus;
   let lastError = null;
+  let webhookError = null;
   let cached = { status: 'disconnected', qrDataUrl: null, connectedUser: null, lastError: null };
 
   const fail = (err) => {
@@ -83,11 +84,22 @@ export function createWuzapiProvider(cfg) {
     },
 
     /** Último status conhecido, sem rede (para rotas síncronas). */
-    getCachedStatus: () => cached,
+    getCachedStatus: () => (webhookError ? { ...cached, lastError: webhookError } : cached),
+
+    /** Problema no webhook recebido (ex.: gateway em formato não JSON); null limpa. Aparece no status até ser corrigido. */
+    noteWebhookError(message) {
+      webhookError = message || null;
+    },
+
+    /** Reaplica webhook e segredo HMAC no gateway sem iniciar nem derrubar a sessão (config salva depois do pareamento). */
+    async registerWebhook({ webhookUrl, hmacSecret, events }) {
+      await client.setWebhook(webhookUrl, events);
+      await client.setHmac(hmacSecret);
+    },
 
     /** Evento de status do webhook (connected|disconnected|logged_out|qr): atualiza o cache sem ir ao gateway. */
     noteStatus(state) {
-      if (state === 'connected') cached = { ...cached, status: 'connected', qrDataUrl: null, lastError: null };
+      if (state === 'connected') cached = { ...cached, status: 'connected', qrDataUrl: null, connectedUser: cached.connectedUser || { id: '', name: 'WhatsApp Conectado' }, lastError: null };
       else if (state === 'qr') cached = { ...cached, status: cached.status === 'qr' ? 'qr' : 'connecting' };
       else if (state === 'disconnected' || state === 'logged_out') {
         cached = { status: 'disconnected', qrDataUrl: null, connectedUser: null, lastError: state === 'logged_out' ? 'Sessão desconectada no celular. Gere um novo QR Code.' : cached.lastError };
@@ -114,7 +126,7 @@ export function createWuzapiProvider(cfg) {
         lastError = err.message;
         cached = { status: 'disconnected', qrDataUrl: null, connectedUser: null, lastError };
       }
-      return cached;
+      return this.getCachedStatus();
     },
 
     /** Inicia a sessão (idempotente) e, se `webhookUrl` vier, registra webhook e segredo HMAC. */

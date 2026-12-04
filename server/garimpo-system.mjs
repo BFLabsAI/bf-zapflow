@@ -669,6 +669,7 @@ function readConnectionsStore() {
   // O QR local (Baileys) foi removido: quem o tinha como provedor ativo passa para a WuzAPI (que pede novo QR).
   if (store.active?.whatsapp === 'baileys' || store.providers?.whatsapp?.baileys) {
     if (store.active?.whatsapp === 'baileys') store.active.whatsapp = 'wuzapi';
+    store.migradoDoQrLocal = true; // a tela avisa até a WuzAPI ser configurada
     if (store.providers?.whatsapp) delete store.providers.whatsapp.baileys;
     setSetting('garimpo_connections', store);
   }
@@ -811,7 +812,11 @@ function buildConnectionsSummary(deps, req) {
       };
     }
 
-    resumo[g.id] = { ativo, provedores };
+    const w = store.providers?.whatsapp?.wuzapi;
+    const aviso = g.id === 'whatsapp' && store.migradoDoQrLocal && !(w?.token && w?.hmacSecret)
+      ? 'WhatsApp agora usa WuzAPI: configure o token da instância e o segredo HMAC abaixo e gere o QR Code. O QR local anterior foi desativado.'
+      : undefined;
+    resumo[g.id] = { ativo, provedores, ...(aviso ? { aviso } : {}) };
   }
 
   const webhooks = {
@@ -877,7 +882,7 @@ export function registerSystemRoutes(app, deps) {
     res.json({ ok: true, ...buildConnectionsSummary(deps, req) });
   });
 
-  app.post('/api/system/connections/:group/:provider', (req, res) => {
+  app.post('/api/system/connections/:group/:provider', async (req, res) => {
     const { group: groupId, provider: providerId } = req.params;
     const g = CONNECTION_GROUPS.find((x) => x.id === groupId);
     const p = g?.provedores.find((x) => x.id === providerId);
@@ -929,10 +934,12 @@ export function registerSystemRoutes(app, deps) {
       syncToNativeConfig(groupId, providerId, plainValues);
     }
     writeConnectionsStore(store);
-    res.json({ ok: true, ...buildConnectionsSummary(deps, req) });
+    // Token, HMAC ou URLs mudaram: o gateway ainda tem os antigos e passaria a recusar (401) os webhooks em silêncio.
+    const aviso = groupId === 'whatsapp' && providerId === 'wuzapi' && store.active[groupId] === providerId ? (await deps.reapplyWhatsAppConfig?.())?.warning : undefined;
+    res.json({ ok: true, ...(aviso ? { aviso } : {}), ...buildConnectionsSummary(deps, req) });
   });
 
-  app.post('/api/system/connections/:group/:provider/activate', (req, res) => {
+  app.post('/api/system/connections/:group/:provider/activate', async (req, res) => {
     const { group: groupId, provider: providerId } = req.params;
     const g = CONNECTION_GROUPS.find((x) => x.id === groupId);
     const p = g?.provedores.find((x) => x.id === providerId);
@@ -947,7 +954,8 @@ export function registerSystemRoutes(app, deps) {
     }
     syncToNativeConfig(groupId, providerId, plainValues);
     writeConnectionsStore(store);
-    res.json({ ok: true, ...buildConnectionsSummary(deps, req) });
+    const aviso = groupId === 'whatsapp' && providerId === 'wuzapi' ? (await deps.reapplyWhatsAppConfig?.())?.warning : undefined;
+    res.json({ ok: true, ...(aviso ? { aviso } : {}), ...buildConnectionsSummary(deps, req) });
   });
 
   app.delete('/api/system/connections/:group/:provider', (req, res) => {

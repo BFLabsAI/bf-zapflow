@@ -78,6 +78,7 @@ type GroupDef = {
 
 type GroupSummary = {
   ativo: string | null;
+  aviso?: string;
   provedores: Record<string, Record<string, { preenchido: boolean; mostra: string }>>;
 };
 
@@ -400,6 +401,7 @@ export function ConnectionsHub({
       const tr = await fetch(`/api/system/connections/${activeGroup.id}/${activeProvider.id}/test`, { method: 'POST' });
       const tout = await tr.json();
       setTestResult({ ok: Boolean(tout.ok), text: tout.ok ? tout.message : tout.error });
+      if (out.aviso) setError(out.aviso); // salvou, mas o gateway não aceitou o novo webhook: reconectar aplica
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao salvar conexão.');
     } finally {
@@ -706,6 +708,7 @@ export function ConnectionsHub({
       </div>
 
       {error && <p className="proposal-error" role="alert">{error}</p>}
+      {activeGroup?.id === 'whatsapp' && resumo.whatsapp?.aviso && <p className="proposal-error" role="alert">{resumo.whatsapp.aviso}</p>}
 
       {/* === SUB-ABA 1: CONEXÕES (Bento Health + 7 grupos Garimpo) === */}
       {subTab === 'provedores' && activeGroup && activeProvider && (
@@ -974,6 +977,8 @@ export function ConnectionsHub({
                     <p>
                       {data.whatsapp.connectedUser
                         ? `Conectado como ${data.whatsapp.connectedUser.name}`
+                        : data.whatsapp.status === 'connected'
+                          ? 'Conectado'
                         : data.whatsapp.status === 'qr'
                           ? 'Aguardando a leitura do QR Code'
                           : data.whatsapp.status === 'connecting'
@@ -997,19 +1002,28 @@ export function ConnectionsHub({
                     </button>
                     <button
                       type="button"
-                      className="btn btn-perigo"
+                      className="btn"
                       onClick={async () => {
-                        await fetch('/api/whatsapp/disconnect', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ wipe: true }),
-                        });
+                        await fetch('/api/whatsapp/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wipe: false }) });
                         await refreshBootstrap();
                         await loadConnections();
-                        onToast('Sessão WhatsApp encerrada');
+                        onToast('WhatsApp desconectado (o aparelho continua vinculado)');
                       }}
                     >
                       Desconectar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-perigo"
+                      onClick={async () => {
+                        if (!window.confirm('Desvincular o aparelho? O WhatsApp sai dos aparelhos conectados e será preciso ler um novo QR Code para voltar.')) return;
+                        await fetch('/api/whatsapp/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wipe: true }) });
+                        await refreshBootstrap();
+                        await loadConnections();
+                        onToast('Aparelho desvinculado');
+                      }}
+                    >
+                      Desvincular aparelho
                     </button>
                   </div>
                 </div>

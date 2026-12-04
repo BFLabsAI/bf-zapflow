@@ -23,7 +23,7 @@ import {
   generateProposalForContact,
 } from './ai.mjs';
 import { NICHE_PACKS, queryDataJudProcess, auditLeadWebsite, runNutriAssessment } from './packs.mjs';
-import { registerWuzapiWebhookRoute, getWuzapiStatus } from './whatsapp-wuzapi.mjs';
+import { registerWuzapiWebhookRoute, getWuzapiStatus, reapplyWuzapiRegistration } from './whatsapp-wuzapi.mjs';
 import {
   sendWhatsAppTextUnified as sendWhatsAppText,
   sendWhatsAppAudioUnified as sendWhatsAppAudio,
@@ -70,9 +70,13 @@ app.set('trust proxy', /^\d+$/.test(TRUST_PROXY) ? Number(TRUST_PROXY) : TRUST_P
 app.use(securityHeadersMiddleware);
 app.use(strictCorsMiddleware);
 const captureTrackingBody = (req, _res, buffer) => {
-  if (req.path === '/t/collect') req.trackingRawBody = buffer;
-  if (req.path === '/api/whatsapp/webhook' || req.path === '/api/whatsapp/webhook/wuzapi') req.rawBody = buffer; // assinatura da Meta é sobre os bytes crus
+  const path = req.path.toLowerCase(); // as rotas do Express não diferenciam maiúsculas (mesmo critério do auth-security)
+  if (path === '/t/collect') req.trackingRawBody = buffer;
+  if (path === '/api/whatsapp/webhook') req.rawBody = buffer; // assinatura da Meta é sobre os bytes crus
 };
+// Webhook da WuzAPI traz mídia em base64 (até 25 MB de arquivo = ~34 MB de JSON): limite próprio, e o corpo cru
+// guardado para o HMAC. Vem antes do parser global (que fica de fora quando o corpo já foi lido).
+app.use('/api/whatsapp/webhook/wuzapi', express.json({ limit: '40mb', verify: (req, _res, buffer) => { req.rawBody = buffer; } }));
 app.use(express.json({ limit: '10mb', verify: captureTrackingBody }));
 registerAuthRoutes(app);
 app.use(requireAuthMiddleware);
@@ -115,6 +119,7 @@ registerTrackingRoutes(app, {
 registerSystemRoutes(app, {
   getWhatsAppStatus,
   testWhatsAppConnection: getWuzapiStatus,
+  reapplyWhatsAppConfig: reapplyWuzapiRegistration,
   getVoiceConfig,
   getVoiceStudioStatus,
   callBYOK,

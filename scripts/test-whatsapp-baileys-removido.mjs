@@ -44,6 +44,20 @@ const ids = CONNECTION_GROUPS.find((g) => g.id === 'whatsapp').provedores.map((p
 assert.ok(ids.includes('wuzapi'));
 assert.ok(!ids.includes('baileys'));
 
+// 2b) Migrado sem credenciais da WuzAPI: a tela de Conexões avisa o que falta (some quando token e HMAC forem salvos).
+const { registerSystemRoutes } = await import('../server/garimpo-system.mjs');
+const rotas = {};
+const appFalso = new Proxy({}, { get: (_t, metodo) => (caminho, ...handlers) => { if (metodo === 'get') rotas[caminho] = handlers.at(-1); } });
+registerSystemRoutes(appFalso, { getWhatsAppStatus: () => ({ status: 'disconnected' }), getVoiceConfig: () => ({}), mcpToolsCount: 0 });
+const resumoWhatsapp = () => {
+  let out;
+  rotas['/api/system/connections']({ get: () => 'localhost:4180', protocol: 'http' }, { json: (v) => (out = v) });
+  return out.resumo.whatsapp;
+};
+assert.match(resumoWhatsapp().aviso, /WhatsApp agora usa WuzAPI: configure o token/);
+setSetting('garimpo_connections', { active: { whatsapp: 'wuzapi' }, providers: { whatsapp: { wuzapi: { token: 'x', hmacSecret: 'y' } } }, migradoDoQrLocal: true });
+assert.equal(resumoWhatsapp().aviso, undefined);
+
 // 3) Nada no projeto instala ou cria a sessão do Baileys.
 const pkg = fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8') + fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8');
 assert.ok(!/baileys/i.test(pkg), 'package.json e lockfile sem Baileys');

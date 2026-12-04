@@ -48,13 +48,29 @@ export function getWuzapiProvider() {
 export const getWuzapiCachedStatus = () => getWuzapiProvider()?.getCachedStatus() || OFFLINE;
 export const getWuzapiStatus = async () => (await getWuzapiProvider()?.getStatus()) || OFFLINE;
 
+/** O que o gateway precisa ter cadastrado: URL do webhook (com o token), segredo HMAC e eventos. */
+function webhookRegistration() {
+  const c = getWuzapiConfig();
+  return { webhookUrl: `${c.webhookBaseUrl}${WUZAPI_WEBHOOK_PATH}?token=${encodeURIComponent(c.webhookToken)}`, hmacSecret: c.hmacSecret, events: WUZAPI_EVENTS };
+}
+
 /** Registra webhook (com o token na URL), segredo HMAC e eventos, inicia a sessão e devolve status e QR. */
 export async function connectWuzapi() {
   const p = getWuzapiProvider();
   if (!p || !isWuzapiConfigured()) return OFFLINE;
-  const c = getWuzapiConfig();
-  const webhookUrl = `${c.webhookBaseUrl}${WUZAPI_WEBHOOK_PATH}?token=${encodeURIComponent(c.webhookToken)}`;
-  return p.connect({ webhookUrl, hmacSecret: c.hmacSecret, events: WUZAPI_EVENTS });
+  return p.connect(webhookRegistration());
+}
+
+/** Depois de salvar a configuração: reaplica webhook e HMAC no gateway, sem novo QR. Falha vira aviso para a tela. */
+export async function reapplyWuzapiRegistration() {
+  const p = getWuzapiProvider();
+  if (!p || !isWuzapiConfigured()) return { ok: true, skipped: true };
+  try {
+    await p.registerWebhook(webhookRegistration());
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, warning: `Configuração salva, mas não consegui atualizar o webhook na WuzAPI (${err?.message || err}). Reconecte para aplicar.` };
+  }
 }
 
 /** logout=true desvincula o aparelho (a próxima conexão pede novo QR). */
@@ -63,15 +79,61 @@ export async function disconnectWuzapi({ logout = false } = {}) {
 }
 
 const notConfigured = () => ({ sent: false, provider: 'wuzapi', official: false, reason: NOT_CONFIGURED });
-export const sendWuzapiText = (phone, text) => getWuzapiProvider()?.sendText(destinationFor(phone), text, { typing: false }) || notConfigured();
-export const sendWuzapiAudio = (phone, file) => getWuzapiProvider()?.sendAudio(destinationFor(phone), file, { typing: false }) || notConfigured();
+
+const verified = new Set(); // celulares BR já conferidos nesta execução (quem nos escreveu já está no WhatsApp)
+const notOnWhatsApp = new Map(); // telefone -> até quando lembrar que não está no WhatsApp
+const NOT_FOUND_MS = 10 * 60_000;
+export const markWuzapiVerified = (phone) => verified.add(normalizePhone(phone));
+
+/**
+ * Para onde enviar. Celular BR sem JID conhecido: o JID real pode ter ou não o 9º dígito, então o gateway é
+ * consultado uma vez (/user/check), o JID real é gravado e o número que não está no WhatsApp falha com motivo claro.
+ * @returns {Promise<{dest: string} | {error: string}>}
+ */
+export async function resolveWuzapiDestination(phone) {
+  const p = getWuzapiProvider();
+  const known = destinationFor(phone);
+  const norm = normalizePhone(phone);
+  if (!p || known.includes('@') || verified.has(norm) || !/^55\d{2}9\d{8}$/.test(norm)) return { dest: known };
+  if ((notOnWhatsApp.get(norm) || 0) > Date.now()) return { error: `O número ${norm} não está no WhatsApp.` };
+  let users;
+  try {
+    users = await p.client.checkUser([norm, norm.slice(0, 4) + norm.slice(5)]);
+  } catch {
+    return { dest: known }; // sem conseguir conferir, tenta enviar assim mesmo
+  }
+  const hit = users.filter((u) => u.isIn && u.jid).sort((a, b) => Number(b.query === norm) - Number(a.query === norm))[0];
+  if (!hit) {
+    if (!users.length) return { dest: known };
+    notOnWhatsApp.set(norm, Date.now() + NOT_FOUND_MS);
+    return { error: `O número ${norm} não está no WhatsApp.` };
+  }
+  verified.add(norm);
+  const user = hit.jid.split(/[:@]/)[0];
+  if (user === norm) return { dest: norm };
+  rememberJid(norm, `${user}@s.whatsapp.net`);
+  return { dest: `${user}@s.whatsapp.net` };
+}
+
+async function withDestination(phone, send) {
+  const p = getWuzapiProvider();
+  if (!p) return notConfigured();
+  const r = await resolveWuzapiDestination(phone);
+  if (r.error) return { sent: false, provider: 'wuzapi', official: false, reason: r.error };
+  return send(p, r.dest);
+}
+export const sendWuzapiText = (phone, text) => withDestination(phone, (p, dest) => p.sendText(dest, text, { typing: false }));
+export const sendWuzapiAudio = (phone, file) => withDestination(phone, (p, dest) => p.sendAudio(dest, file, { typing: false }));
 
 /** "digitando…"/"gravando áudio…" para a fila do dispatcher (que também cuida da pausa). */
 export function wuzapiPresence(phone, media = '') {
   const p = getWuzapiProvider();
   if (!p) return undefined;
-  const dest = destinationFor(phone);
-  return (state) => (state === 'recording' ? p.client.sendPresence(dest, 'composing', 'audio') : p.client.sendPresence(dest, state, media));
+  return async (state) => {
+    const r = await resolveWuzapiDestination(phone);
+    if (r.error) return;
+    return state === 'recording' ? p.client.sendPresence(r.dest, 'composing', 'audio') : p.client.sendPresence(r.dest, state, media);
+  };
 }
 
 // --- Entrada ---------------------------------------------------------------------------------------
@@ -125,12 +187,15 @@ function resolvePhone(ev) {
 export async function processWuzapiEvent(ev, deps) {
   const { handleInbound, recordOutgoing, send, download = downloadMedia, transcribe = transcribeAudio } = deps;
   if (ev.kind === 'status') {
-    getWuzapiProvider()?.noteStatus(ev.state);
+    const p = getWuzapiProvider();
+    p?.noteStatus(ev.state);
+    if (ev.state === 'connected') p?.getStatus().catch(() => {}); // completa o nome/número da conta conectada
     return { status: ev.state };
   }
   if (ev.kind !== 'message') return { ignored: ev.reason };
   const phone = resolvePhone(ev);
   if (!phone) return { ignored: 'sem telefone nem contato conhecido' };
+  markWuzapiVerified(phone);
 
   if (ev.fromMe) {
     // Resposta do atendente pelo celular (ou eco do que o ZapFlow enviou: o pipeline reconhece e ignora).
@@ -156,10 +221,18 @@ export async function processWuzapiEvent(ev, deps) {
 export function registerWuzapiWebhookRoute(app, deps) {
   app.post(WUZAPI_WEBHOOK_PATH, (req, res) => {
     const c = getWuzapiConfig();
+    if (!req.rawBody) {
+      // Corpo que não é JSON (gateway com WEBHOOK_FORMAT=form): sem corpo cru não há HMAC para conferir.
+      const t = validateWebhook({ rawBody: '', headers: req.headers, query: req.query, token: c.webhookToken });
+      if (!t.ok) return res.status(t.status).json({ ok: false, error: t.reason });
+      getWuzapiProvider()?.noteWebhookError('A WuzAPI está enviando o webhook fora do formato JSON. Configure WEBHOOK_FORMAT=json no gateway e reinicie.');
+      return res.status(415).json({ ok: false, error: 'Webhook não JSON: configure WEBHOOK_FORMAT=json no gateway.' });
+    }
     if (!c.hmacSecret) return res.status(503).json({ ok: false, error: 'Webhook sem segredo HMAC configurado: recusado.' });
     const v = validateWebhook({ rawBody: req.rawBody, headers: req.headers, query: req.query, token: c.webhookToken, hmacSecret: c.hmacSecret });
     if (!v.ok) return res.status(v.status).json({ ok: false, error: v.reason });
     res.status(200).json({ ok: true });
+    getWuzapiProvider()?.noteWebhookError(null);
     setImmediate(() => {
       processWuzapiEvent(parseWebhook(req.body), deps).catch((err) => console.error('[wuzapi] erro ao processar webhook:', err?.message || err));
     });

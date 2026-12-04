@@ -8,7 +8,8 @@ export const HMAC_FALSO = 'h'.repeat(40);
 
 export async function startFakeWuzapi() {
   const requests = [];
-  const state = { connected: false, loggedIn: false, webhook: '', hmac: '' };
+  // check: telefone consultado -> JID (ausente = fora do WhatsApp); por padrão todo número está no WhatsApp com o próprio JID.
+  const state = { connected: false, loggedIn: false, webhook: '', hmac: '', check: null };
   let n = 0;
   const envelope = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -50,6 +51,13 @@ export async function startFakeWuzapi() {
         state.connected = false;
         state.loggedIn = false;
         return ok({ Details: 'ok' });
+      }
+      if (route === 'POST /user/check') {
+        const users = (body?.Phone || []).map((q) => {
+          const jid = state.check ? state.check[q] : `${q}@s.whatsapp.net`;
+          return { Query: q, IsInWhatsapp: Boolean(jid), JID: jid || '', VerifiedName: '' };
+        });
+        return ok(JSON.stringify({ Users: users })); // o gateway real devolve o JSON como texto
       }
       if (route === 'POST /chat/presence') return ok({ Details: 'ok' });
       if (route === 'POST /chat/send/text' || route === 'POST /chat/send/audio') {
