@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, localDate, setSetting, uid } from './db.mjs';
 import { normalizePhone } from './phone.mjs';
-import { handleInboundMessage, recordOutgoingFromPhone, attachWaId, findContactByPhone, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation } from './inbound.mjs';
+import { handleInboundMessage, recordOutgoingFromPhone, attachWaId, findContactByPhone, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, isAutomationPaused } from './inbound.mjs';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
@@ -1074,7 +1074,8 @@ app.post('/api/contacts/:id/send', async (req, res) => {
       cid, contact.id, 'client', text, JSON.stringify({ simulado: true }), now
     );
     db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-    const aiReply = await processIncomingMessage(contact.id, text);
+    // Simulação (só por API/testes): respeita a pausa da IA como uma mensagem real.
+    const aiReply = isAutomationPaused(contact) ? null : await processIncomingMessage(contact.id, text);
     if (aiReply?.messageId) {
       db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.simulado', json('true')) WHERE id = ?").run(aiReply.messageId);
     }
@@ -1201,7 +1202,7 @@ async function analyzeImageWithVision(dataUrl, caption = '') {
 app.post('/api/contacts/:id/image-upload', async (req, res) => {
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(req.params.id);
   if (!contact) return res.status(404).json({ error: 'Contato não encontrado' });
-  const { dataUrl, caption = '', mode = 'simulate_client' } = req.body || {};
+  const { dataUrl, caption = '', mode = 'human' } = req.body || {};
   if (!dataUrl || typeof dataUrl !== 'string') return res.status(400).json({ error: 'Imagem inválida.' });
   const m = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
   if (!m) return res.status(400).json({ error: 'Envie PNG, JPG ou WEBP.' });
@@ -1218,6 +1219,8 @@ app.post('/api/contacts/:id/image-upload', async (req, res) => {
 
   const mid = uid('msg');
   const meta = { imageUrl, caption, visionSummary: vision.summary, visionProvider: vision.provider };
+  // Foto do atendente ainda não sai pelo WhatsApp: a conversa mostra "não enviada" em vez de fingir envio.
+  if (sender === 'human') Object.assign(meta, { sent: false, reason: 'Envio de foto pelo WhatsApp ainda não disponível.' });
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     mid, contact.id, sender, sender === 'human' ? 'Você' : contact.name, caption || 'Foto enviada', JSON.stringify(meta), now
   );
