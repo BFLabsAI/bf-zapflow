@@ -6,7 +6,7 @@
 
 import { db, getSetting, setSetting, uid } from './db.mjs';
 import { createFinancialEntry } from './finance-v3.mjs';
-import { getWhatsAppStatus, sendWhatsAppText } from './baileys.mjs';
+import { isWhatsAppReady, sendWhatsAppTextUnified as sendWhatsAppText, withLegacyAlias } from './whatsapp-dispatcher.mjs';
 
 export const ITEM_TYPES = [
   'physical',
@@ -1639,9 +1639,9 @@ export async function sendPurchaseOrderToSupplier(poId) {
   const now = new Date().toISOString();
   db.prepare(
     "UPDATE purchase_orders SET status = 'sent', sent_via_whatsapp = ?, sent_at = ?, updated_at = ? WHERE id = ?"
-  ).run(wa?.sentViaWhatsApp ? 1 : 0, now, now, poId);
+  ).run(wa?.sent ? 1 : 0, now, now, poId);
 
-  return { ok: true, purchaseOrder: listPurchaseOrders().find((o) => o.id === poId), message: msg, ...wa };
+  return { ok: true, purchaseOrder: listPurchaseOrders().find((o) => o.id === poId), message: msg, ...withLegacyAlias(wa) };
 }
 
 /**
@@ -1839,7 +1839,7 @@ export async function runOperationalRoutine({ sendReport = false, executeAutoRes
         auto_generated: true,
         actor,
       });
-      if (settings.autoRestockMode === 'auto_send' && getWhatsAppStatus()?.status === 'connected') {
+      if (settings.autoRestockMode === 'auto_send' && isWhatsAppReady()) {
         await sendPurchaseOrderToSupplier(po.id);
       }
       generatedPOs.push(po);
@@ -1847,9 +1847,9 @@ export async function runOperationalRoutine({ sendReport = false, executeAutoRes
   }
 
   let reportSent = false;
-  if (sendReport && settings.reportPhone && getWhatsAppStatus()?.status === 'connected') {
+  if (sendReport && settings.reportPhone && isWhatsAppReady()) {
     const wa = await sendWhatsAppText(settings.reportPhone, report.summaryText);
-    reportSent = Boolean(wa?.sentViaWhatsApp);
+    reportSent = Boolean(wa?.sent);
   }
 
   const runId = uid('crun');

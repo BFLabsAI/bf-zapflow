@@ -22,9 +22,11 @@ import {
   generateProposalForContact,
 } from './ai.mjs';
 import { NICHE_PACKS, queryDataJudProcess, auditLeadWebsite, runNutriAssessment } from './packs.mjs';
-import { connectWhatsApp, disconnectWhatsApp, resumeSavedSession, sendWhatsAppAudio } from './baileys.mjs';
+import { connectWhatsApp, disconnectWhatsApp, resumeSavedSession } from './baileys.mjs';
 import {
   sendWhatsAppTextUnified as sendWhatsAppText,
+  sendWhatsAppAudioUnified as sendWhatsAppAudio,
+  withLegacyAlias,
   getWhatsAppStatusUnified as getWhatsAppStatus,
   registerWhatsAppWebhookRoutes,
   getActiveWhatsAppProvider,
@@ -1001,7 +1003,7 @@ app.post('/api/contacts/:id/send-audio', async (req, res) => {
     now
   );
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-  res.json({ ok: true, messageId: mid, audioUrl: synth.audioUrl, provider: synth.provider, ...wa });
+  res.json({ ok: true, ...withLegacyAlias(wa), messageId: mid, audioUrl: synth.audioUrl, provider: synth.provider, whatsappProvider: wa.provider });
 });
 
 app.post('/api/contacts/:id/pix', async (req, res) => {
@@ -1031,7 +1033,7 @@ app.post('/api/contacts/:id/pix', async (req, res) => {
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   // Cobrança mandada pelo atendente: ele está na conversa, a IA não responde por cima.
   const aiPausedUntil = pauseAutomation(contact.id);
-  res.json({ ok: true, messageId: mid, pix, aiPausedUntil, ...wa });
+  res.json({ ok: true, messageId: mid, pix, aiPausedUntil, ...withLegacyAlias(wa) });
 });
 
 app.post('/api/contacts/:id/send', async (req, res) => {
@@ -1060,7 +1062,7 @@ app.post('/api/contacts/:id/send', async (req, res) => {
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   // O atendente assumiu: a IA e as regras param neste contato por um tempo (configurável).
   const aiPausedUntil = pauseAutomation(contact.id);
-  res.json({ ok: true, messageId: mid, aiPausedUntil, ...wa });
+  res.json({ ok: true, messageId: mid, aiPausedUntil, ...withLegacyAlias(wa) });
 });
 
 // Pausar ou devolver a conversa para a automação (botão na conversa).
@@ -1100,7 +1102,7 @@ app.post('/api/contacts/:id/audio-upload', async (req, res) => {
     mid, contact.id, sender, sender === 'human' ? 'Sua voz (Microfone)' : contact.name, 'Áudio gravado no microfone', JSON.stringify(meta), now
   );
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-  res.json({ ok: true, messageId: mid, audioUrl, wa });
+  res.json({ ok: true, messageId: mid, audioUrl, wa: withLegacyAlias(wa) });
 });
 
 // --- Upload e reconhecimento de FOTO (Visão IA) ---
@@ -1243,7 +1245,7 @@ app.post('/api/contacts/:id/followup', async (req, res) => {
     uid('msg'), contact.id, 'ai', 'Lia · Follow-up & Marketing', text, JSON.stringify(wa), now
   );
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-  res.json({ ok: true, text, ...wa });
+  res.json({ ok: true, text, ...withLegacyAlias(wa) });
 });
 
 // --- Workflows (React Flow) ---
@@ -1388,7 +1390,7 @@ app.post('/api/suppliers/:id/order-restock', async (req, res) => {
       : customNote || '- Reposição padrão de insumos';
   const msg = `Olá ${sup.name}! Pedido automático de reposição de estoque:\n\n${listText}\n\nPode confirmar disponibilidade e prazo de entrega?`;
   const wa = await sendWhatsAppText(sup.phone, msg);
-  res.json({ ok: true, supplier: sup.name, message: msg, ...wa });
+  res.json({ ok: true, supplier: sup.name, message: msg, ...withLegacyAlias(wa) });
 });
 
 // --- Operational Orders (Reserva/Baixa automática de estoque e insumos via Catálogo 3.0!) ---
@@ -1550,7 +1552,7 @@ app.post('/api/daily-close/send', async (req, res) => {
   if (!phone) return res.status(400).json({ error: 'Informe o seu número de WhatsApp para receber o fechamento.' });
   const close = computeDailyClose();
   const wa = await sendWhatsAppText(phone, close.summaryText);
-  res.json({ ok: true, close, ...wa });
+  res.json({ ok: true, close, ...withLegacyAlias(wa) });
 });
 
 app.delete('/api/products/:id', (req, res) => {
@@ -1611,13 +1613,13 @@ app.post('/api/proposals/:id/send', async (req, res) => {
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(prop.contact_id);
   if (!contact) return res.status(404).json({ error: 'Contato não encontrado' });
   const wa = await sendWhatsAppText(contact.phone, prop.content_md);
-  if (!wa.sentViaWhatsApp) return res.status(409).json({ ok: false, error: wa.reason || 'WhatsApp não conectado.', ...wa });
+  if (!wa.sent) return res.status(409).json({ ok: false, error: wa.reason || 'WhatsApp não conectado.', ...withLegacyAlias(wa) });
   const now = new Date().toISOString();
   db.prepare("UPDATE proposals SET status = 'sent' WHERE id = ?").run(prop.id);
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     uid('msg'), contact.id, 'ai', 'Marcos · Oferta & Proposta', prop.content_md, JSON.stringify({ proposalId: prop.id, ...wa }), now
   );
-  res.json({ ok: true, ...wa });
+  res.json({ ok: true, ...withLegacyAlias(wa) });
 });
 
 app.post('/api/proposals/:id/duplicate', (req, res) => {

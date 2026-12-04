@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { getSetting, setSetting } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
-import { sendWhatsAppText as sendBaileysText, getWhatsAppStatus } from './baileys.mjs';
+import { sendWhatsAppText as sendBaileysText, sendWhatsAppAudio as sendBaileysAudio, getWhatsAppStatus } from './baileys.mjs';
 
 // Segredo do webhook: vai na URL cadastrada no gateway (?token=) ou no header X-ZapFlow-Token.
 // Sem ele (ou sem a assinatura da Meta), qualquer um que alcançasse o servidor injetava mensagens
@@ -25,6 +25,25 @@ function hasValidWebhookToken(req) {
 
 function cleanDigits(phone) {
   return String(phone || '').replace(/\D/g, '');
+}
+
+/** Id da mensagem devolvido pelo gateway (o formato muda de um provedor para outro). */
+function extractMessageId(json) {
+  const j = json && typeof json === 'object' ? json : {};
+  const id = j.messages?.[0]?.id || j.key?.id || j.data?.key?.id || j.messageId || j.messageid || j.zaapId || j.id?.id || j.id || j.data?.id;
+  return typeof id === 'string' || typeof id === 'number' ? String(id) : null;
+}
+
+/** Resposta de um gateway HTTP: lê o corpo JSON (se houver) e padroniza o resultado. */
+async function httpResult(resp, provider, label) {
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok) return { sent: false, provider, official: false, reason: json?.error?.message || json?.message || `${label} HTTP ${resp.status}` };
+  return { sent: true, provider, official: false, messageId: extractMessageId(json) };
+}
+
+/** Acrescenta o nome antigo do campo (`sentViaWhatsApp`) para o front que ainda o lê. */
+export function withLegacyAlias(result) {
+  return { ...result, sentViaWhatsApp: Boolean(result?.sent) };
 }
 
 export function getActiveWhatsAppProvider() {
@@ -68,6 +87,7 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
         return {
           sent: false,
           provider: 'meta',
+          official: true,
           reason: json?.error?.message || `Meta Cloud API HTTP ${resp.status}`,
         };
       }
@@ -90,8 +110,7 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
         body: JSON.stringify({ number: digits, text: String(text) }),
         signal: AbortSignal.timeout(12000),
       });
-      if (!resp.ok) return { sent: false, provider: 'evolution', reason: `Evolution HTTP ${resp.status}` };
-      return { sent: true, provider: 'evolution', official: false };
+      return await httpResult(resp, 'evolution', 'Evolution');
     } catch (err) {
       return { sent: false, provider: 'evolution', reason: err?.message || 'Erro Evolution API' };
     }
@@ -114,8 +133,7 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
           signal: AbortSignal.timeout(12000),
         }
       );
-      if (!resp.ok) return { sent: false, provider: 'zapi', reason: `Z-API HTTP ${resp.status}` };
-      return { sent: true, provider: 'zapi', official: false };
+      return await httpResult(resp, 'zapi', 'Z-API');
     } catch (err) {
       return { sent: false, provider: 'zapi', reason: err?.message || 'Erro Z-API' };
     }
@@ -134,8 +152,7 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
         body: JSON.stringify({ number: digits, text: String(text) }),
         signal: AbortSignal.timeout(12000),
       });
-      if (!resp.ok) return { sent: false, provider: 'uazapi', reason: `UAZAPI HTTP ${resp.status}` };
-      return { sent: true, provider: 'uazapi', official: false };
+      return await httpResult(resp, 'uazapi', 'UAZAPI');
     } catch (err) {
       return { sent: false, provider: 'uazapi', reason: err?.message || 'Erro UAZAPI' };
     }
@@ -160,8 +177,7 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
         }),
         signal: AbortSignal.timeout(12000),
       });
-      if (!resp.ok) return { sent: false, provider: 'waha', reason: `WAHA HTTP ${resp.status}` };
-      return { sent: true, provider: 'waha', official: false };
+      return await httpResult(resp, 'waha', 'WAHA');
     } catch (err) {
       return { sent: false, provider: 'waha', reason: err?.message || 'Erro WAHA' };
     }
@@ -169,7 +185,34 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
 
   // Fallback: Baileys local (não oficial)
   const res = await sendBaileysText(phone, text, opts);
-  return { ...res, sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false };
+  return { sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) };
+}
+
+/**
+ * Áudio (nota de voz) pelo provedor ativo. Só o Baileys envia arquivo de áudio hoje; os demais
+ * devolvem sent:false com o motivo, no mesmo formato do envio de texto.
+ */
+export async function sendWhatsAppAudioUnified(phone, filePath) {
+  if (!cleanDigits(phone) || !filePath) return { sent: false, reason: 'Telefone ou arquivo de áudio vazios.' };
+  const provider = getActiveWhatsAppProvider();
+  if (provider !== 'baileys') {
+    return { sent: false, provider, official: provider === 'meta', reason: `O provedor "${provider}" ainda não envia áudio por aqui (a nota de voz fica salva só na conversa).` };
+  }
+  const res = await sendBaileysAudio(phone, filePath);
+  return { sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) };
+}
+
+/** O provedor ativo está pronto para enviar? (Baileys: sessão conectada; os demais: credenciais preenchidas.) */
+export function isWhatsAppReady() {
+  const provider = getActiveWhatsAppProvider();
+  if (provider === 'baileys') return getWhatsAppStatus().status === 'connected';
+  const cfg = getDecryptedConnectionConfig('whatsapp', provider);
+  if (provider === 'meta') return Boolean(cfg.phoneNumberId && cfg.token);
+  if (provider === 'evolution') return Boolean(cfg.url && cfg.apiKey && cfg.instancia);
+  if (provider === 'zapi') return Boolean(cfg.instancia && cfg.token);
+  if (provider === 'uazapi') return Boolean(cfg.url && cfg.token);
+  if (provider === 'waha') return Boolean(cfg.url);
+  return false;
 }
 
 export function getWhatsAppStatusUnified() {
