@@ -5,7 +5,6 @@ import {
   isWuzapiConfigured, getWuzapiCachedStatus, getWuzapiStatus, connectWuzapi, disconnectWuzapi,
   sendWuzapiText, sendWuzapiAudio, wuzapiPresence,
 } from './whatsapp-wuzapi.mjs';
-import { sendWhatsAppText as sendBaileysText, sendWhatsAppAudio as sendBaileysAudio, sendPresence as sendBaileysPresence, getWhatsAppStatus, connectWhatsApp, disconnectWhatsApp } from './baileys.mjs';
 import { normalizePhone, parseWhatsAppId, firstPhone } from './phone.mjs';
 import { sendHumanized, rememberSentId, wasSentByZapFlow } from './whatsapp-send-queue.mjs';
 
@@ -55,6 +54,7 @@ export function withLegacyAlias(result) {
 export function getActiveWhatsAppProvider() {
   const store = getSetting('garimpo_connections', {}) || {};
   const explicit = store.active?.whatsapp;
+  if (explicit === 'baileys') return 'wuzapi'; // transporte removido: quem usava o QR local passa para a WuzAPI
   if (explicit) return explicit;
   const metaCfg = getDecryptedConnectionConfig('whatsapp', 'meta');
   if (metaCfg.phoneNumberId && metaCfg.token) return 'meta';
@@ -70,7 +70,6 @@ function lembrarEnvio(result) {
 /** Por que o provedor não consegue enviar agora (null = pronto). Checado antes de entrar na fila. */
 function notReadyReason(provider) {
   if (provider === 'wuzapi') return isWuzapiConfigured() ? null : 'WuzAPI não configurada (salvo na inbox local).';
-  if (provider === 'baileys') return getWhatsAppStatus().status === 'connected' ? null : 'WhatsApp não conectado (salvo na inbox local).';
   const cfg = getDecryptedConnectionConfig('whatsapp', provider);
   if (provider === 'meta') return cfg.phoneNumberId && cfg.token ? null : 'API Oficial da Meta não configurada (Phone Number ID ou Token ausente).';
   if (provider === 'evolution') return cfg.url && cfg.apiKey && cfg.instancia ? null : 'Evolution API incompleta.';
@@ -80,10 +79,9 @@ function notReadyReason(provider) {
   return `Provedor de WhatsApp desconhecido: ${provider}.`;
 }
 
-/** Presença opcional por provedor: Baileys e WuzAPI mostram "digitando..."; os HTTP apenas esperam o atraso. */
+/** Presença opcional por provedor: só a WuzAPI mostra "digitando..."; os HTTP apenas esperam o atraso. */
 function presenceFor(provider, digits) {
-  if (provider === 'wuzapi') return wuzapiPresence(digits);
-  return provider === 'baileys' ? (state) => sendBaileysPresence(digits, state) : undefined;
+  return provider === 'wuzapi' ? wuzapiPresence(digits) : undefined;
 }
 
 // Envio de texto de verdade, um provedor por vez. Roda dentro da fila do destinatário.
@@ -149,10 +147,8 @@ async function postText(provider, digits, text) {
       });
       return await httpResult(resp, provider, 'WAHA');
     }
-    if (provider === 'wuzapi') return await sendWuzapiText(digits, text);
-    // Baileys local (não oficial)
-    const res = await sendBaileysText(digits, text);
-    return { sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) };
+    // WuzAPI (não oficial)
+    return await sendWuzapiText(digits, text);
   } catch (err) {
     return { sent: false, provider, official: provider === 'meta', reason: err?.message || `Erro de rede (${provider}).` };
   }
@@ -179,37 +175,31 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
 }
 
 /**
- * Áudio (nota de voz) pelo provedor ativo. Só o Baileys e a WuzAPI enviam arquivo de áudio hoje; os demais
+ * Áudio (nota de voz) pelo provedor ativo. Só a WuzAPI envia arquivo de áudio hoje; os demais
  * devolvem sent:false com o motivo, no mesmo formato do envio de texto.
  */
 export async function sendWhatsAppAudioUnified(phone, filePath) {
   const digits = cleanDigits(phone);
   if (!digits || !filePath) return { sent: false, reason: 'Telefone ou arquivo de áudio vazios.' };
   const provider = getActiveWhatsAppProvider();
-  if (provider !== 'baileys' && provider !== 'wuzapi') {
+  if (provider !== 'wuzapi') {
     return { sent: false, provider, official: provider === 'meta', reason: `O provedor "${provider}" ainda não envia áudio por aqui (a nota de voz fica salva só na conversa).` };
   }
   const reason = notReadyReason(provider);
   if (reason) return { sent: false, provider, official: false, reason: reason.replace('salvo na inbox local', 'áudio salvo na conversa local') };
-  if (provider === 'wuzapi') {
-    return sendHumanized(normalizePhone(phone) || digits, async () => lembrarEnvio(await sendWuzapiAudio(digits, filePath)), {
-      textLength: 40, presence: 'recording', sendPresence: wuzapiPresence(digits, 'audio'),
-    }).catch((err) => ({ sent: false, provider, official: false, reason: err?.message || 'Erro ao enviar áudio.' }));
-  }
-  return sendHumanized(normalizePhone(phone) || digits, async () => {
-    const res = await sendBaileysAudio(digits, filePath);
-    return lembrarEnvio({ sent: Boolean(res.sentViaWhatsApp), provider, official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) });
-  }, { textLength: 40, presence: 'recording', sendPresence: presenceFor(provider, digits) }).catch((err) => ({ sent: false, provider, official: false, reason: err?.message || 'Erro ao enviar áudio.' }));
+  return sendHumanized(normalizePhone(phone) || digits, async () => lembrarEnvio(await sendWuzapiAudio(digits, filePath)), {
+    textLength: 40, presence: 'recording', sendPresence: wuzapiPresence(digits, 'audio'),
+  }).catch((err) => ({ sent: false, provider, official: false, reason: err?.message || 'Erro ao enviar áudio.' }));
 }
 
-/** O provedor ativo está pronto para enviar? (Baileys: sessão conectada; os demais: credenciais preenchidas.) */
+/** O provedor ativo está pronto para enviar? (credenciais preenchidas.) */
 export function isWhatsAppReady() {
   return notReadyReason(getActiveWhatsAppProvider()) === null;
 }
 
 export function getWhatsAppStatusUnified() {
   const activeProvider = getActiveWhatsAppProvider();
-  const base = activeProvider === 'wuzapi' ? getWuzapiCachedStatus() : getWhatsAppStatus();
+  const base = activeProvider === 'wuzapi' ? getWuzapiCachedStatus() : { status: 'disconnected', qrDataUrl: null, connectedUser: null, lastError: null };
   if (activeProvider === 'meta') {
     const cfg = getDecryptedConnectionConfig('whatsapp', 'meta');
     const configured = Boolean(cfg.phoneNumberId && cfg.token);
@@ -234,16 +224,15 @@ export async function refreshWhatsAppStatusUnified() {
   return getWhatsAppStatusUnified();
 }
 
-/** Botão "Gerar QR Code": inicia a sessão do provedor ativo (WuzAPI ou Baileys). */
+/** Botão "Gerar QR Code": inicia a sessão da WuzAPI (os demais provedores não têm sessão aqui). */
 export async function connectWhatsAppUnified() {
   if (getActiveWhatsAppProvider() === 'wuzapi') await connectWuzapi();
-  else if (getActiveWhatsAppProvider() === 'baileys') await connectWhatsApp();
   return getWhatsAppStatusUnified();
 }
 
+/** wipe=true desvincula o aparelho (a próxima conexão pede novo QR). */
 export async function disconnectWhatsAppUnified({ wipe = false } = {}) {
   if (getActiveWhatsAppProvider() === 'wuzapi') await disconnectWuzapi({ logout: wipe });
-  else if (getActiveWhatsAppProvider() === 'baileys') await disconnectWhatsApp(wipe);
   return getWhatsAppStatusUnified();
 }
 

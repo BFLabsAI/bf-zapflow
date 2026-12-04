@@ -23,7 +23,6 @@ import {
   generateProposalForContact,
 } from './ai.mjs';
 import { NICHE_PACKS, queryDataJudProcess, auditLeadWebsite, runNutriAssessment } from './packs.mjs';
-import { resumeSavedSession } from './baileys.mjs';
 import { registerWuzapiWebhookRoute, getWuzapiStatus } from './whatsapp-wuzapi.mjs';
 import {
   sendWhatsAppTextUnified as sendWhatsAppText,
@@ -1692,11 +1691,8 @@ const HOST = process.env.HOST || '0.0.0.0';
 app.listen(PORT, HOST, () => {
   console.log(`[ZapFlow OS] rodando em http://127.0.0.1:${PORT} (bind ${HOST})`);
   console.log(`[ZapFlow OS] MCP server em http://127.0.0.1:${PORT}/mcp`);
-  // Depois de reiniciar (deploy, queda de energia), o WhatsApp por QR volta sozinho.
+  // Depois de reiniciar, a WuzAPI mantém a sessão: só atualiza o status mostrado na tela.
   if (process.env.NODE_ENV !== 'test' && getActiveWhatsAppProvider() === 'wuzapi') refreshWhatsAppStatusUnified().catch(() => {});
-  if (process.env.NODE_ENV !== 'test' && getActiveWhatsAppProvider() === 'baileys') {
-    resumeSavedSession().catch((err) => console.error('[baileys] não reconectou a sessão salva:', err?.message || err));
-  }
 });
 
 // Aponte o proxy HTTPS público somente para esta porta opcional.

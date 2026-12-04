@@ -167,7 +167,6 @@ const GROUP_ICONS: Record<string, React.ReactNode> = {
 const GROUP_ORDER = ['ia', 'whatsapp', 'agenda', 'midia', 'checkout', 'voz', 'transcricao', 'email', 'apis_externas', 'mcp'];
 
 const PROVIDER_MONOGRAM: Record<string, string> = {
-  baileys: 'WA',
   wuzapi: 'Wz',
   evolution: 'Ev',
   meta: 'Me',
@@ -921,7 +920,7 @@ export function ConnectionsHub({
             )}
 
             {/* Official Meta Cloud API Webhook Helper */}
-            {activeGroup.id === 'whatsapp' && activeProvider.id !== 'baileys' && activeProvider.id !== 'wuzapi' && (
+            {activeGroup.id === 'whatsapp' && activeProvider.id !== 'wuzapi' && (
               <div className="sys-native-box">
                 <div className="sys-native-row">
                   <div>

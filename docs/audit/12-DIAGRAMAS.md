@@ -7,7 +7,7 @@ flowchart TB
   SPA[React_SPA]
   API[Express_4180]
   SQL[(SQLite_crm)]
-  WA[Baileys]
+  WA[WuzAPI]
   CAT[Public_API_Catalog_116]
   BYOK[BYOK_Providers]
   MCP[MCP_JSONRPC]
@@ -41,7 +41,7 @@ flowchart LR
 ```mermaid
 sequenceDiagram
   participant U as Usuario_WA
-  participant B as Baileys
+  participant B as WuzAPI
   participant API as Express
   participant DB as SQLite
   participant AI as ai.mjs

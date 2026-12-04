@@ -1,4 +1,4 @@
-// Entrada única de mensagens do WhatsApp (Baileys/QR e API oficial/webhook).
+// Entrada única de mensagens do WhatsApp (WuzAPI e demais provedores, por webhook).
 // Salva o contato e a mensagem, roda a resposta automática por regras
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
 import { db, getSetting, setSetting, uid } from './db.mjs';
@@ -285,8 +285,8 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   const clean = normalizePhone(phone);
   const body = String(text || '').trim();
   if (!clean || !body) return null;
-  // A Meta reenvia o webhook quando não recebe 200 a tempo, e o Baileys pode reentregar
-  // mensagens ao reconectar: a mesma mensagem não pode ser salva nem respondida duas vezes.
+  // A Meta reenvia o webhook quando não recebe 200 a tempo, e a WuzAPI pode reentregar
+  // o webhook: a mesma mensagem não pode ser salva nem respondida duas vezes.
   const now = new Date().toISOString();
 
   // Contato e mensagem entram juntos. O índice único em wa_id é quem recusa a reentrega, de forma

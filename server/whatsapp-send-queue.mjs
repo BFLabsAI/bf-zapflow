@@ -98,7 +98,7 @@ export function consumePendingSend(key, text) {
 /**
  * Envia `send()` na fila do destinatário, simulando digitação antes.
  * - textLength < 0: sem simular digitação (mensagem escrita por uma pessoa).
- * - sendPresence(estado): opcional; só os provedores com presença (ex.: Baileys) mostram
+ * - sendPresence(estado): opcional; só os provedores com presença (a WuzAPI) mostram
  *   "digitando..."/"gravando áudio...". Sem ele, apenas espera o atraso.
  * - text: o texto enviado, registrado ANTES do envio para reconhecer o eco.
  * Presença e envio têm limite de tempo: um provedor pendurado não trava a fila do contato.

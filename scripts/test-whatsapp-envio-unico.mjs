@@ -1,7 +1,7 @@
 /**
  * Todo envio (texto e áudio) passa pelo provedor ativo e devolve o mesmo formato
  * { sent, provider, official, messageId?, reason? }. Antes, propostas, pedidos de compra,
- * agenda, MCP e áudio chamavam o Baileys direto e falhavam com outro provedor.
+ * agenda, MCP e áudio chamavam um provedor direto e falhavam com outro provedor.
  *   node scripts/test-whatsapp-envio-unico.mjs
  */
 import assert from 'node:assert/strict';
@@ -35,7 +35,7 @@ try {
   const dupCliente = await api('/api/customers', { method: 'POST', body: { name: 'Rita 3', phone: '5566900000101' } });
   assert.equal(dupCliente.status, 409, 'cliente duplicado recusado');
 
-  // Proposta: antes dava 409 para qualquer provedor que não fosse o Baileys
+  // Proposta: antes dava 409 para qualquer provedor que não fosse o do QR local
   const prop = (await api('/api/proposals', { method: 'POST', body: { contact_id: contato.id, title: 'Proposta', content_md: 'Valor: R$ 100', amount: 100 } })).json.proposal;
   const enviada = await api(`/api/proposals/${prop.id}/send`, { method: 'POST' });
   assert.equal(enviada.status, 200, enviada.text);

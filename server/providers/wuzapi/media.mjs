@@ -1,5 +1,5 @@
 // Baixa a mídia recebida (URL pré-assinada vale ~1h, então é na hora) e grava em data/media/wa_<id>.<ext>,
-// o mesmo contrato do Baileys: o arquivo é servido em /api/media/<arquivo>.
+// o arquivo é servido em /api/media/<arquivo>.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';

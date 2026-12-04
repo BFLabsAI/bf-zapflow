@@ -105,16 +105,6 @@ export const CONNECTION_GROUPS = [
         ],
       },
       {
-        id: 'baileys',
-        nome: 'Baileys (QR Code local)',
-        resumo: 'Conexão não oficial por QR code direto no servidor local. Risco de banimento/bloqueio do número pela Meta — use apenas em testes ou número secundário.',
-        nativo: true,
-        naoOficial: true,
-        riscoBan: true,
-        badge: 'Não oficial · Risco de ban',
-        campos: [],
-      },
-      {
         id: 'evolution',
         nome: 'Evolution API',
         resumo: 'Gateway não oficial (self-hosted ou contratado) baseado em WhatsApp Web. Risco de banimento do número.',
@@ -675,7 +665,14 @@ const DEFAULT_GUARDRAILS = {
 };
 
 function readConnectionsStore() {
-  return getSetting('garimpo_connections', { active: {}, providers: {} });
+  const store = getSetting('garimpo_connections', { active: {}, providers: {} });
+  // O QR local (Baileys) foi removido: quem o tinha como provedor ativo passa para a WuzAPI (que pede novo QR).
+  if (store.active?.whatsapp === 'baileys' || store.providers?.whatsapp?.baileys) {
+    if (store.active?.whatsapp === 'baileys') store.active.whatsapp = 'wuzapi';
+    if (store.providers?.whatsapp) delete store.providers.whatsapp.baileys;
+    setSetting('garimpo_connections', store);
+  }
+  return store;
 }
 
 function writeConnectionsStore(store) {
@@ -768,10 +765,9 @@ function buildConnectionsSummary(deps, req) {
 
     // Sync native ZapFlow configs so existing setups appear connected immediately
     if (g.id === 'whatsapp') {
-      const nativo = waStatus?.activeProvider === 'baileys' ? 'baileys' : 'wuzapi';
-      if (!ativo && waStatus?.status === 'connected') ativo = nativo;
-      if (waStatus?.status === 'connected' && ativo === nativo) {
-        provedores[nativo] = { ...(provedores[nativo] || {}), status: { preenchido: true, mostra: waStatus.connectedUser?.name || 'Conectado' } };
+      if (!ativo && waStatus?.status === 'connected') ativo = 'wuzapi';
+      if (waStatus?.status === 'connected' && ativo === 'wuzapi') {
+        provedores.wuzapi = { ...(provedores.wuzapi || {}), status: { preenchido: true, mostra: waStatus.connectedUser?.name || 'Conectado' } };
       }
     }
     if (g.id === 'ia' && aiCfg?.provider && aiCfg?.apiKey) {
@@ -976,11 +972,6 @@ export function registerSystemRoutes(app, deps) {
         return res.json(wa.status === 'connected'
           ? { ok: true, message: `Conectado como ${wa.connectedUser?.name || 'WhatsApp'}.` }
           : { ok: false, error: wa.lastError || (wa.status === 'qr' ? 'Aguardando a leitura do QR Code.' : 'WuzAPI sem WhatsApp pareado. Clique em Gerar QR Code.') });
-      }
-      if (groupId === 'whatsapp' && providerId === 'baileys') {
-        const wa = deps.getWhatsAppStatus();
-        if (wa.status === 'connected') return res.json({ ok: true, message: `Conectado como ${wa.connectedUser?.name || 'WhatsApp'}.` });
-        return res.json({ ok: false, error: 'WhatsApp Baileys desconectado. Gere o QR Code para parear.' });
       }
       if (groupId === 'ia') {
         const { testConsultAiConnection } = await import('./ai.mjs');

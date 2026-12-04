@@ -3,7 +3,7 @@
 ## Completas (operacionais no código)
 
 - CRM local: contatos, mensagens, funil, pedidos, produtos, despesas, agenda (CRUD).
-- WhatsApp Baileys connect/QR/send/receive texto.
+- WhatsApp (WuzAPI) connect/QR/send/receive texto.
 - BYOK multi-provider para reply WA e plano reasoner.
 - Tracking link → ZF code → first-touch.
 - Pix EMV + envio.
@@ -51,7 +51,7 @@
 ## Escalabilidade
 
 - Desenhado para **uma operação local**, não SaaS multi-tenant.
-- Baileys + Express no mesmo processo = SPOF.
+- (Resolvido na troca para a WuzAPI: a sessão do WhatsApp saiu do processo do Express.)
 - Sem horizontal scaling session-aware.
 
 ## Oportunidades de reutilização

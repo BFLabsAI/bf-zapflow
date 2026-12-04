@@ -12,7 +12,7 @@ Objetivo: permitir a um arquiteto entender o sistema e planejar a evolução da 
 | 01 | [01-ARQUITETURA.md](01-ARQUITETURA.md) | Camadas e fronteiras |
 | 02 | [02-INVENTARIO-APIS.md](02-INVENTARIO-APIS.md) | **116 APIs** individuais |
 | 03 | [03-MODULOS.md](03-MODULOS.md) | Navegação e telas |
-| 04 | [04-WHATSAPP-COMUNICACAO.md](04-WHATSAPP-COMUNICACAO.md) | Baileys, msgs, áudio |
+| 04 | [04-WHATSAPP-COMUNICACAO.md](04-WHATSAPP-COMUNICACAO.md) | WuzAPI, msgs, áudio |
 | 05 | [05-AGENTES-IA.md](05-AGENTES-IA.md) | Agentes WA + analistas Consulta |
 | 06 | [06-CONSULTA-INTELLIGENCE.md](06-CONSULTA-INTELLIGENCE.md) | Pipeline intel completo |
 | 07 | [07-BANCO-DE-DADOS.md](07-BANCO-DE-DADOS.md) | Tabelas e relações |
@@ -40,5 +40,5 @@ Objetivo: permitir a um arquiteto entender o sistema e planejar a evolução da 
 ## Não verificado em runtime profundo
 
 - Saúde HTTP live de cada uma das 116 URLs no instante da auditoria.
-- Sessão Baileys autenticada ou não neste momento.
+- Sessão da WuzAPI pareada ou não neste momento.
 - Conteúdo completo de todos os `settings` (apenas chaves/estrutura).

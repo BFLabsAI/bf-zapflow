@@ -89,7 +89,7 @@ CRM universal para WhatsApp e operação comercial. Reúne atendimento, vendas, 
 - **Rastreamento e atribuição:** links e eventos com origem, UTM e identificadores de anúncios, touchpoints de contatos, importação de relatórios e reconciliação de conversões.
 - **Indicadores unificados:** dashboard e contadores dos módulos calculados a partir das mesmas fontes do backend, com atualização entre módulos sem recarregar a página.
 - **Respostas automáticas:** boas-vindas, fora do horário, palavras-chave e IA como reserva.
-- **Conexões e extensibilidade:** WhatsApp via Baileys (QR) ou API oficial da Meta, provedores de IA com chave própria (BYOK), APIs públicas, voz, MCP e integrações configuradas no sistema.
+- **Conexões e extensibilidade:** WhatsApp via WuzAPI (QR Code) ou API oficial da Meta, provedores de IA com chave própria (BYOK), APIs públicas, voz, MCP e integrações configuradas no sistema.
 
 ## WhatsApp
 
@@ -97,10 +97,10 @@ Duas formas de conectar, em **Configurações → Conexões**:
 
 | Modo | Como funciona | Quando usar |
 | --- | --- | --- |
-| **QR Code (Baileys) — não oficial** | Pareia um número comum lendo o QR, igual ao WhatsApp Web. A sessão fica em `data/baileys-auth/`. Reconecta sozinho se a conexão cair (inclusive o reinício que o WhatsApp pede logo depois da leitura do QR). | Começar rápido, sem conta Meta. |
+| **QR Code (WuzAPI) — não oficial** | Pareia um número comum lendo o QR dentro do ZapFlow (Conexões → WhatsApp → WhatsApp (WuzAPI)). A sessão fica na WuzAPI da BF Labs (container na mesma rede do ZapFlow, `http://wuzapi:8080`); o ZapFlow cadastra o webhook assinado (HMAC) em `/api/whatsapp/webhook/wuzapi`. | Começar rápido, sem conta Meta. |
 | **API oficial (Meta Cloud API)** | Envio via `graph.facebook.com/v21.0/{phone-number-id}/messages`. Webhook em `/api/whatsapp/webhook` (verificação `hub.verify_token` + assinatura `X-Hub-Signature-256` conferida sobre o corpo cru). | Operação com número verificado. |
 
-> ⚠️ **Baileys não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta: disparo em massa ou automação agressiva pode bloquear o número. Para CRM em produção use a API oficial; o QR serve para testar ou para volume baixo num número secundário.
+> ⚠️ **O QR Code (WuzAPI) não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta: disparo em massa ou automação agressiva pode bloquear o número. Para CRM em produção use a API oficial; o QR serve para testar ou para volume baixo num número secundário.
 
 O mesmo webhook aceita payloads de Evolution, Z-API, UAZAPI e WAHA.
 
@@ -146,7 +146,7 @@ O financeiro separa valores recebidos, faturados, em aberto e despesas pagas. O 
 - **Interface:** React 19, TypeScript, Vite e `@xyflow/react`.
 - **Servidor:** Node.js, Express 5 e módulos ES.
 - **Persistência:** SQLite local, com inicialização e evolução das tabelas pelo servidor.
-- **Integrações:** Baileys, Meta WhatsApp Cloud API, Google Calendar API, provedores BYOK, APIs públicas e endpoint MCP JSON-RPC.
+- **Integrações:** WuzAPI, Meta WhatsApp Cloud API, Google Calendar API, provedores BYOK, APIs públicas e endpoint MCP JSON-RPC.
 
 ## Requisitos
 
@@ -282,7 +282,8 @@ NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-finance-3.0.mjs
 
 ```text
 server/                 API, SQLite, regras de negócio e integrações
-server/baileys.mjs      Conexão WhatsApp por QR Code
+server/whatsapp-wuzapi.mjs      WhatsApp por QR Code via WuzAPI (config, status, webhook)
+server/providers/wuzapi/        Cliente, webhook, mídia e áudio da WuzAPI
 server/inbound.mjs      Entrada de mensagens + respostas automáticas
 server/whatsapp-dispatcher.mjs  API oficial da Meta e webhook
 server/intel/            Consulta, busca, memória, grafo e ferramentas
