@@ -21,7 +21,7 @@ export async function startTestServer() {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, [path.join(ROOT, 'server', 'index.mjs')], {
-    env: { ...process.env, NODE_ENV: 'test', ZAPFLOW_TEST_MEMORY: '1', PORT: String(port), HOST: '127.0.0.1' },
+    env: { ...process.env, NODE_ENV: 'test', ZAPFLOW_TEST_MEMORY: '1', ZAPFLOW_SEND_PACING: 'off', PORT: String(port), HOST: '127.0.0.1' },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
   const stop = () => child.kill();

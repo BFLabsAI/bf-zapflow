@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import { db, getSetting, uid } from './db.mjs';
 import { generateProposalForContact } from './ai.mjs';
 import { queryDataJudProcess, auditLeadWebsite } from './packs.mjs';
-import { sendWhatsAppText } from './baileys.mjs';
+import { attachWaId } from './inbound.mjs';
+import { sendWhatsAppTextUnified as sendWhatsAppText, withLegacyAlias } from './whatsapp-dispatcher.mjs';
 import { moveKanbanCard } from './kanban.mjs';
 import { createMeeting, getAvailability } from './google-calendar.mjs';
 import { checkProductAvailability, listCatalogProducts } from './catalog-v3.mjs';
@@ -142,11 +143,13 @@ export async function handleMcpRequest(req, res) {
         if (!contact) throw new Error('Contato não encontrado');
         const wa = await sendWhatsAppText(contact.phone, args.text);
         const now = new Date().toISOString();
+        const mcpMsgId = uid('msg');
         db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-          uid('msg'), contact.id, 'ai', 'Bot Externo (MCP)', args.text, JSON.stringify(wa), now
+          mcpMsgId, contact.id, 'ai', 'Bot Externo (MCP)', args.text, JSON.stringify(wa), now
         );
+        attachWaId(mcpMsgId, wa);
         db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-        result = { ok: true, ...wa };
+        result = { ok: true, ...withLegacyAlias(wa) };
       } else if (toolName === 'move_pipeline_stage') {
         result = moveKanbanCard({
           board: 'commercial',

@@ -7,6 +7,8 @@ import QRCode from 'qrcode';
 import { handleInboundMessage, recordOutgoingFromPhone } from './inbound.mjs';
 import { transcribeAudio } from './transcribe.mjs';
 import { db } from './db.mjs';
+import { normalizePhone, parseWhatsAppId } from './phone.mjs';
+import { createSendQueue, sendHumanized, rememberSentId, wasSentByZapFlow } from './whatsapp-send-queue.mjs';
 
 // Conversa @lid sem o número real (senderPn): o contato fica com os dígitos do LID e a resposta
 // tem que ir para o JID @lid, não para "<dígitos>@s.whatsapp.net" (que é outro número ou nenhum).
@@ -77,64 +79,31 @@ let lastError = null;
 let reconnectTries = 0;
 let manualStop = false;
 
-// Fila de envio: o WhatsApp bane número que dispara várias mensagens no mesmo segundo, sem
-// "digitando...". Aqui sai uma mensagem por vez, com "digitando..." proporcional ao texto e
-// um intervalo variável entre uma e outra.
-const SEND_GAP_MS = 1200; // intervalo mínimo entre duas mensagens
-const SEND_GAP_JITTER_MS = 800; // + até isso, aleatório
-const TYPING_MS_PER_CHAR = 35;
-const TYPING_MAX_MS = 4000;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/** Executa as tarefas uma de cada vez, esperando gap() depois de cada uma. Uma falha não trava a fila. */
-export function createSendQueue(gap = () => SEND_GAP_MS + Math.random() * SEND_GAP_JITTER_MS) {
-  let tail = Promise.resolve();
-  return (task) => {
-    const run = tail.then(task);
-    tail = run.catch(() => {}).then(() => sleep(gap()));
-    return run;
-  };
-}
-// Uma fila por conversa: mensagens para o mesmo contato saem uma de cada vez, mas um cliente
-// não espera a fila de outro.
-const queues = new Map();
-function enqueueSend(jid, task) {
-  if (!queues.has(jid)) {
-    if (queues.size > 500) queues.delete(queues.keys().next().value);
-    queues.set(jid, createSendQueue());
-  }
-  return queues.get(jid)(task);
-}
+// A fila por destinatário e o "digitando..." ficam em whatsapp-send-queue.mjs e valem para qualquer
+// provedor (o dispatcher usa a mesma). Aqui só ficam as operações cruas do Baileys.
+export { createSendQueue };
 
 // Ids das mensagens que o próprio ZapFlow enviou: elas voltam no messages.upsert como fromMe
 // e não podem ser salvas de novo como "enviadas pelo celular". (Depois de reiniciar, o waId
 // gravado na mensagem cobre o mesmo caso.)
-const sentByZapFlow = new Set();
 function rememberSent(result) {
-  const id = result?.key?.id;
-  if (!id) return;
-  sentByZapFlow.add(id);
-  if (sentByZapFlow.size > 1000) sentByZapFlow.delete(sentByZapFlow.values().next().value);
+  rememberSentId(result?.key?.id);
 }
 
-/**
- * textLength < 0: sem simular digitação (mensagem escrita por uma pessoa).
- * presence 'recording' mostra "gravando áudio..." em vez de "digitando...".
- */
-function humanSend(jid, content, textLength = 0, presence = 'composing') {
-  return enqueueSend(jid, async () => {
-    if (!sock || status !== 'connected') throw new Error('WhatsApp não conectado (salvo na inbox local).');
-    if (textLength >= 0) {
-      try {
-        await sock.sendPresenceUpdate(presence, jid);
-      } catch {}
-      await sleep(Math.min(TYPING_MAX_MS, 500 + textLength * TYPING_MS_PER_CHAR));
-      try {
-        await sock.sendPresenceUpdate('paused', jid);
-      } catch {}
-    }
-    return sock.sendMessage(jid, content);
-  });
+/** Envio cru, sem fila nem atraso: quem chama (dispatcher ou resposta automática) já cuida disso. */
+async function rawSend(jid, content) {
+  if (!sock || status !== 'connected') throw new Error('WhatsApp não conectado (salvo na inbox local).');
+  return sock.sendMessage(jid, content);
+}
+
+async function presenceToJid(jid, state) {
+  if (!sock || status !== 'connected') return;
+  await sock.sendPresenceUpdate(state, jid);
+}
+
+/** Presença ("composing", "recording", "paused") para o contato; o dispatcher usa antes de enviar. */
+export function sendPresence(phone, state) {
+  return presenceToJid(jidForPhone(phone), state);
 }
 
 export function getWhatsAppStatus() {
@@ -227,11 +196,11 @@ export async function connectWhatsApp() {
         // Só para quem já é contato do CRM: conversa pessoal do número não vira lead.
         if (m.key.fromMe) {
           const outText = m.message.conversation || m.message.extendedTextMessage?.text || '';
-          if (!outText.trim() || sentByZapFlow.has(m.key.id)) continue;
+          if (!outText.trim() || wasSentByZapFlow(m.key.id)) continue;
           // Em conversa @lid o número do cliente não vem na chave: usa o que já foi visto nas mensagens dele.
           const phone = remoteJid.endsWith('@lid')
             ? db.prepare('SELECT phone FROM wa_jids WHERE jid = ?').get(remoteJid)?.phone
-            : remoteJid.replace(/[:@].+$/, '');
+            : normalizePhone(remoteJid);
           if (!phone) continue;
           try {
             recordOutgoingFromPhone({ phone, text: outText, waId: m.key.id });
@@ -262,8 +231,9 @@ export async function connectWhatsApp() {
 
         // Contas novas chegam como @lid: o número real vem em senderPn.
         const pnJid = remoteJid.endsWith('@lid') ? m.key.senderPn || remoteJid : remoteJid;
-        const phone = pnJid.replace(/[:@].+$/, '');
+        const phone = normalizePhone(pnJid);
         if (pnJid.endsWith('@lid')) rememberJid(phone, remoteJid);
+        else if (parseWhatsAppId(pnJid).id && parseWhatsAppId(pnJid).id !== phone) rememberJid(phone, `${parseWhatsAppId(pnJid).id}@s.whatsapp.net`); // conta BR sem o 9º dígito: responde no JID real
         try {
           await handleInboundMessage({
             phone,
@@ -274,7 +244,11 @@ export async function connectWhatsApp() {
             skipAutomation,
             send: async (text) => {
               if (!sock || status !== 'connected') return { sent: false, reason: 'WhatsApp não conectado (salvo na inbox local).' };
-              const sent = await humanSend(remoteJid, { text }, text.length);
+              const sent = await sendHumanized(phone, () => rawSend(remoteJid, { text }), {
+                text,
+                textLength: text.length,
+                sendPresence: (state) => presenceToJid(remoteJid, state),
+              });
               rememberSent(sent);
               return { sent: true, waId: sent?.key?.id || null };
             },
@@ -320,14 +294,14 @@ export async function disconnectWhatsApp(wipeSession = false) {
   return getWhatsAppStatus();
 }
 
-/** @param {{ typing?: boolean }} [opts] typing=false: mensagem escrita por uma pessoa, sai sem simular digitação. */
-export async function sendWhatsAppText(phone, text, { typing = true } = {}) {
+/** Envio cru do texto pelo Baileys (sem fila nem "digitando": o dispatcher cuida disso). */
+export async function sendWhatsAppText(phone, text) {
   const clean = String(phone || '').replace(/\D/g, '');
   if (!sock || status !== 'connected') {
     return { sentViaWhatsApp: false, reason: 'WhatsApp não conectado (salvo na inbox local).' };
   }
   try {
-    const sent = await humanSend(jidForPhone(clean), { text }, typing ? String(text).length : -1);
+    const sent = await rawSend(jidForPhone(clean), { text });
     rememberSent(sent);
     return { sentViaWhatsApp: true, waId: sent?.key?.id || null };
   } catch (err) {
@@ -342,11 +316,7 @@ export async function sendWhatsAppAudio(phone, filePath) {
   }
   try {
     const buf = fs.readFileSync(filePath);
-    const sent = await humanSend(jidForPhone(clean), {
-      audio: buf,
-      mimetype: 'audio/mpeg',
-      ptt: true,
-    }, 40, 'recording');
+    const sent = await rawSend(jidForPhone(clean), { audio: buf, mimetype: 'audio/mpeg', ptt: true });
     rememberSent(sent);
     return { sentViaWhatsApp: true, waId: sent?.key?.id || null };
   } catch (err) {

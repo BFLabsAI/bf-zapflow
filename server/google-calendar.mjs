@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, setSetting, uid } from './db.mjs';
-import { getWhatsAppStatus, sendWhatsAppText } from './baileys.mjs';
+import { attachWaId } from './inbound.mjs';
+import { isWhatsAppReady, sendWhatsAppTextUnified as sendWhatsAppText } from './whatsapp-dispatcher.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -731,8 +732,7 @@ async function notifyContactAboutMeeting({ meeting, contact, kind, linkChanged =
     return { sent: false, reason: 'Automação desativada na configuração.' };
   }
 
-  const waStatus = getWhatsAppStatus();
-  if (waStatus?.status !== 'connected') {
+  if (!isWhatsAppReady()) {
     recordMeetingHistory(meeting.id, 'notification_skipped', {
       actor: 'system',
       summary: `WhatsApp desconectado — confirmação (${kind}) não enviada.`,
@@ -760,15 +760,16 @@ async function notifyContactAboutMeeting({ meeting, contact, kind, linkChanged =
   }
 
   const wa = await sendWhatsAppText(contact.phone, text);
-  if (wa?.sentViaWhatsApp) {
+  if (wa?.sent) {
     const now = new Date().toISOString();
     db.prepare('UPDATE meetings SET confirmation_sent_at = COALESCE(confirmation_sent_at, ?), last_notified_hash = ? WHERE id = ?').run(
       now,
       hash,
       meeting.id
     );
+    const agendaMsgId = uid('msg');
     db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-      uid('msg'),
+      agendaMsgId,
       contact.id,
       'ai',
       'Agenda · ZapFlow',
@@ -776,6 +777,7 @@ async function notifyContactAboutMeeting({ meeting, contact, kind, linkChanged =
       JSON.stringify({ meetingId: meeting.id, kind, meetUrl: meeting.meet_url || null, ...wa }),
       now
     );
+    attachWaId(agendaMsgId, wa);
     db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
     recordMeetingHistory(meeting.id, 'notification_sent', {
       actor: 'system',

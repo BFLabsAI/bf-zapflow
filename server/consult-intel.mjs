@@ -3,6 +3,8 @@
  * ações (lead / esteira / cópia), typos e recusas com humor.
  */
 import { db, uid } from './db.mjs';
+import { normalizePhone, phoneVariants } from './phone.mjs';
+import { findContactByPhone } from './inbound.mjs';
 import { PUBLIC_API_CATALOG } from './api-catalog.mjs';
 import { getLiveMindMap, rebuildKnowledgeGraph } from './intel/graph.mjs';
 
@@ -573,10 +575,10 @@ export function findCrmMatches(entities) {
       for (const r of byDoc) push(r, 'mesmo CNPJ na ficha');
     }
     for (const phone of entities.phones || []) {
-      const variants = [phone];
+      const variants = [phone, ...phoneVariants(phone)];
       if (phone.length === 11) variants.push(phone.slice(2), '55' + phone);
       if (phone.length === 13 && phone.startsWith('55')) variants.push(phone.slice(2));
-      for (const v of variants) {
+      for (const v of [...new Set(variants)]) {
         const row = db.prepare(`SELECT ${contactCols} FROM contacts WHERE phone = ?`).get(v);
         if (row) push(row, `telefone ${v}`);
       }
@@ -800,13 +802,13 @@ export function applyConsultAction(body = {}) {
       const stage = String(payload.stage || 'qualificacao');
       return enrichExisting(cur, payload, stage);
     }
-    let phone = onlyDigits(payload.phone || '');
+    let phone = normalizePhone(onlyDigits(payload.phone || '')) || onlyDigits(payload.phone || '');
     const name = String(payload.name || '').trim() || 'Lead consulta';
     if (!phone) {
       // telefone sintético único pra não travar lead PJ sem número público
       phone = `55${Date.now().toString().slice(-9)}`;
     }
-    const existing = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(phone);
+    const existing = findContactByPhone(phone);
     if (existing) {
       return enrichExisting(
         existing,
