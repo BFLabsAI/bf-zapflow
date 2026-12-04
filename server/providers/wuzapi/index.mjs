@@ -85,6 +85,16 @@ export function createWuzapiProvider(cfg) {
     /** Último status conhecido, sem rede (para rotas síncronas). */
     getCachedStatus: () => cached,
 
+    /** Evento de status do webhook (connected|disconnected|logged_out|qr): atualiza o cache sem ir ao gateway. */
+    noteStatus(state) {
+      if (state === 'connected') cached = { ...cached, status: 'connected', qrDataUrl: null, lastError: null };
+      else if (state === 'qr') cached = { ...cached, status: cached.status === 'qr' ? 'qr' : 'connecting' };
+      else if (state === 'disconnected' || state === 'logged_out') {
+        cached = { status: 'disconnected', qrDataUrl: null, connectedUser: null, lastError: state === 'logged_out' ? 'Sessão desconectada no celular. Gere um novo QR Code.' : cached.lastError };
+      }
+      return cached;
+    },
+
     /** Consulta o gateway e devolve no formato de getWhatsAppStatusUnified. */
     async getStatus() {
       try {
@@ -96,7 +106,7 @@ export function createWuzapiProvider(cfg) {
           try {
             qrDataUrl = (await client.qr()).qrDataUrl;
           } catch {}
-          cached = { status: qrDataUrl ? 'qr' : 'connecting', qrDataUrl, connectedUser: null, lastError: null };
+          cached = { status: qrDataUrl ? 'qr' : 'connecting', qrDataUrl, connectedUser: null, lastError };
         } else {
           cached = { status: 'disconnected', qrDataUrl: null, connectedUser: null, lastError };
         }

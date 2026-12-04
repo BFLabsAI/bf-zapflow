@@ -23,7 +23,8 @@ import {
   generateProposalForContact,
 } from './ai.mjs';
 import { NICHE_PACKS, queryDataJudProcess, auditLeadWebsite, runNutriAssessment } from './packs.mjs';
-import { connectWhatsApp, disconnectWhatsApp, resumeSavedSession } from './baileys.mjs';
+import { resumeSavedSession } from './baileys.mjs';
+import { registerWuzapiWebhookRoute, getWuzapiStatus } from './whatsapp-wuzapi.mjs';
 import {
   sendWhatsAppTextUnified as sendWhatsAppText,
   sendWhatsAppAudioUnified as sendWhatsAppAudio,
@@ -31,6 +32,9 @@ import {
   getWhatsAppStatusUnified as getWhatsAppStatus,
   registerWhatsAppWebhookRoutes,
   getActiveWhatsAppProvider,
+  refreshWhatsAppStatusUnified,
+  connectWhatsAppUnified,
+  disconnectWhatsAppUnified,
 } from './whatsapp-dispatcher.mjs';
 import { handleMcpRequest, MCP_TOOLS } from './mcp.mjs';
 import { generatePixCharge } from './pix.mjs';
@@ -68,7 +72,7 @@ app.use(securityHeadersMiddleware);
 app.use(strictCorsMiddleware);
 const captureTrackingBody = (req, _res, buffer) => {
   if (req.path === '/t/collect') req.trackingRawBody = buffer;
-  if (req.path === '/api/whatsapp/webhook') req.rawBody = buffer; // assinatura da Meta é sobre os bytes crus
+  if (req.path === '/api/whatsapp/webhook' || req.path === '/api/whatsapp/webhook/wuzapi') req.rawBody = buffer; // assinatura da Meta é sobre os bytes crus
 };
 app.use(express.json({ limit: '10mb', verify: captureTrackingBody }));
 registerAuthRoutes(app);
@@ -94,7 +98,14 @@ app.post('/api/mcp/rotate-token', (_req, res) => {
 
 // --- Static audio & media files (TTS / mic recordings / photos) ---
 app.use('/api/audio', express.static(AUDIO_DIR));
-app.use('/api/media', express.static(MEDIA_DIR));
+// Mídia recebida é de terceiros: nunca deixa o navegador adivinhar o tipo, e só imagem/áudio/vídeo seguros abrem na página.
+const INLINE_MEDIA_EXT = /\.(png|jpe?g|gif|webp|ogg|oga|mp3|m4a|aac|wav|mp4|webm|mov)$/i; // SVG e HTML ficam de fora de propósito
+app.use('/api/media', express.static(MEDIA_DIR, {
+  setHeaders(res, file) {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (!INLINE_MEDIA_EXT.test(file)) res.setHeader('Content-Disposition', `attachment; filename="${path.basename(file).replace(/[^\w.-]/g, '_')}"`);
+  },
+}));
 
 // --- Rastreamento de origem (UTM / gclid) + Base de clientes ---
 registerTrackingRoutes(app, {
@@ -104,6 +115,7 @@ registerTrackingRoutes(app, {
 // --- Conexões, API e chaves, Conta/Sistema, Travas e Onboarding (Garimpo -> ZapFlow) ---
 registerSystemRoutes(app, {
   getWhatsAppStatus,
+  testWhatsAppConnection: getWuzapiStatus,
   getVoiceConfig,
   getVoiceStudioStatus,
   callBYOK,
@@ -363,16 +375,17 @@ app.post('/api/settings/pix', (req, res) => {
   res.json({ ok: true, pixConfig: next });
 });
 
-// --- WhatsApp Baileys ---
-app.get('/api/whatsapp/status', (_req, res) => res.json(getWhatsAppStatus()));
-app.post('/api/whatsapp/connect', async (_req, res) => res.json(await connectWhatsApp()));
-app.post('/api/whatsapp/disconnect', async (req, res) => res.json(await disconnectWhatsApp(Boolean(req.body?.wipe))));
+// --- WhatsApp: status, QR e conexão do provedor ativo (WuzAPI consulta o gateway) ---
+app.get('/api/whatsapp/status', async (_req, res) => res.json(await refreshWhatsAppStatusUnified()));
+app.post('/api/whatsapp/connect', async (_req, res) => res.json(await connectWhatsAppUnified()));
+app.post('/api/whatsapp/disconnect', async (req, res) => res.json(await disconnectWhatsAppUnified({ wipe: Boolean(req.body?.wipe) })));
 
 registerWhatsAppWebhookRoutes(app, {
   onIncomingMessage: ({ phone, name, text, waId }) =>
     handleInboundMessage({ phone, name, text, waId, send: (reply) => sendWhatsAppText(phone, reply) }),
   onOutgoingFromPhone: recordOutgoingFromPhone,
 });
+registerWuzapiWebhookRoute(app, { handleInbound: handleInboundMessage, recordOutgoing: recordOutgoingFromPhone, send: sendWhatsAppText });
 
 // --- Resposta automática por regras ---
 app.get('/api/settings/auto-reply', (_req, res) => res.json(getAutoReplyConfig()));
@@ -1680,6 +1693,7 @@ app.listen(PORT, HOST, () => {
   console.log(`[ZapFlow OS] rodando em http://127.0.0.1:${PORT} (bind ${HOST})`);
   console.log(`[ZapFlow OS] MCP server em http://127.0.0.1:${PORT}/mcp`);
   // Depois de reiniciar (deploy, queda de energia), o WhatsApp por QR volta sozinho.
+  if (process.env.NODE_ENV !== 'test' && getActiveWhatsAppProvider() === 'wuzapi') refreshWhatsAppStatusUnified().catch(() => {});
   if (process.env.NODE_ENV !== 'test' && getActiveWhatsAppProvider() === 'baileys') {
     resumeSavedSession().catch((err) => console.error('[baileys] não reconectou a sessão salva:', err?.message || err));
   }

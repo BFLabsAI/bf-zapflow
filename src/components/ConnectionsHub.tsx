@@ -168,6 +168,7 @@ const GROUP_ORDER = ['ia', 'whatsapp', 'agenda', 'midia', 'checkout', 'voz', 'tr
 
 const PROVIDER_MONOGRAM: Record<string, string> = {
   baileys: 'WA',
+  wuzapi: 'Wz',
   evolution: 'Ev',
   meta: 'Me',
   zapi: 'ZA',
@@ -711,7 +712,7 @@ export function ConnectionsHub({
       {subTab === 'provedores' && activeGroup && activeProvider && (
         <div className="sys-section">
           <div className="bento-grid-4">
-            <article className="bento-card sys-bento-click" onClick={() => { setSelectedGroupId('whatsapp'); setSelectedProviderId(resumo.whatsapp?.ativo || 'baileys'); }}>
+            <article className="bento-card sys-bento-click" onClick={() => { setSelectedGroupId('whatsapp'); setSelectedProviderId(resumo.whatsapp?.ativo || 'wuzapi'); }}>
               <div className="bento-head">
                 <div>
                   <div className="bento-title">WhatsApp</div>
@@ -920,7 +921,7 @@ export function ConnectionsHub({
             )}
 
             {/* Official Meta Cloud API Webhook Helper */}
-            {activeGroup.id === 'whatsapp' && activeProvider.id !== 'baileys' && (
+            {activeGroup.id === 'whatsapp' && activeProvider.id !== 'baileys' && activeProvider.id !== 'wuzapi' && (
               <div className="sys-native-box">
                 <div className="sys-native-row">
                   <div>
@@ -955,28 +956,37 @@ export function ConnectionsHub({
               </div>
             )}
 
-            {/* Native Baileys QR panel */}
-            {activeGroup.id === 'whatsapp' && activeProvider.id === 'baileys' && (
+            {/* Pareamento do WhatsApp (WuzAPI): o QR aparece aqui, sem abrir o painel da WuzAPI */}
+            {activeGroup.id === 'whatsapp' && activeProvider.id === 'wuzapi' && (
               <div className="sys-native-box">
                 <div className="onb-wa-warn" role="note">
                   <AlertTriangle size={18} />
                   <div>
-                    <strong>Baileys não é oficial.</strong>
+                    <strong>WhatsApp (WuzAPI) não é oficial.</strong>
                     <p>
-                      Imita o WhatsApp Web, sem aval da Meta. Disparo em massa ou muita automática para quem não te conhece pode
+                      Não tem aval da Meta: disparo em massa ou muita mensagem automática para quem não te conhece pode
                       <strong> bloquear o número</strong>. Para CRM em produção, use a <strong>Meta Cloud API (oficial)</strong>.
                     </p>
                   </div>
                 </div>
                 <div className="sys-native-row">
                   <div>
-                    <strong>Status do Baileys local</strong>
-                    <p>{data.whatsapp.connectedUser ? `Conectado como ${data.whatsapp.connectedUser.name}` : `Estado atual: ${data.whatsapp.status}`}</p>
+                    <strong>Status do WhatsApp (WuzAPI)</strong>
+                    <p>
+                      {data.whatsapp.connectedUser
+                        ? `Conectado como ${data.whatsapp.connectedUser.name}`
+                        : data.whatsapp.status === 'qr'
+                          ? 'Aguardando a leitura do QR Code'
+                          : data.whatsapp.status === 'connecting'
+                            ? 'Conectando…'
+                            : 'Desconectado'}
+                    </p>
                   </div>
                   <div className="sys-detail-actions">
                     <button
                       type="button"
                       className="btn btn-acao"
+                      disabled={!savedCurrent || !isCurrentActive}
                       onClick={async () => {
                         await fetch('/api/whatsapp/connect', { method: 'POST' });
                         await refreshBootstrap();
