@@ -19,8 +19,9 @@ RUN npm ci --omit=dev && npm cache clean --force
 FROM node:24-bookworm-slim AS runtime
 # python3: motor de propostas e contratos (só biblioteca padrão)
 # poppler-utils: pdftotext, para importar relatórios de anúncios em PDF
+# ffmpeg: converte o áudio do TTS (mp3) para ogg/opus, o formato da nota de voz do WhatsApp
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 poppler-utils \
+    && apt-get install -y --no-install-recommends python3 poppler-utils ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \

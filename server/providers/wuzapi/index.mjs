@@ -1,0 +1,127 @@
+// Fachada da WuzAPI para o dispatcher: mesmas formas de retorno do que o dispatcher já usa
+// (sendText/sendAudio -> {sent, provider, official, messageId?, reason?}; status -> {status, qrDataUrl, connectedUser, lastError}).
+import fs from 'node:fs';
+import { createWuzapiClient } from './client.mjs';
+import { mp3ToOggOpus, isOgg } from './audio.mjs';
+
+export { parseWebhook, validateWebhook } from './webhook.mjs';
+export { downloadMedia, MediaTooLargeError } from './media.mjs';
+export { WuzapiError } from './client.mjs';
+
+const TYPING_MS_PER_CHAR = 35;
+const TYPING_MAX_MS = 4000;
+const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Dígitos para número; JID (com @) passa como está, preservando @lid. Vazio -> ''. */
+export function toDestination(phoneOrJid) {
+  const raw = String(phoneOrJid || '').trim();
+  return raw.includes('@') ? raw : raw.replace(/\D/g, '');
+}
+
+/**
+ * @param {{ baseUrl: string, token: string, timeoutMs?: number, fetch?: typeof fetch, sleep?: (ms:number)=>Promise<void>, convertAudio?: (b:Buffer)=>Promise<Buffer> }} cfg
+ */
+export function createWuzapiProvider(cfg) {
+  const client = createWuzapiClient(cfg);
+  const sleep = cfg.sleep || defaultSleep;
+  const convertAudio = cfg.convertAudio || mp3ToOggOpus;
+  let lastError = null;
+  let cached = { status: 'disconnected', qrDataUrl: null, connectedUser: null, lastError: null };
+
+  const fail = (err) => {
+    lastError = err?.message || String(err);
+    return { sent: false, provider: 'wuzapi', official: false, reason: lastError };
+  };
+  const ok = (r) => ({ sent: true, provider: 'wuzapi', official: false, messageId: r.id || null });
+
+  /** Presença é cosmética: falha nela nunca impede o envio. */
+  async function presence(dest, state, media) {
+    try {
+      await client.sendPresence(dest, state, media);
+    } catch {}
+  }
+
+  return {
+    client,
+
+    /** @param {{typing?: boolean, id?: string}} [opts] typing=false: mensagem escrita por uma pessoa, sem simular digitação. */
+    async sendText(phoneOrJid, text, { typing = true, id } = {}) {
+      const dest = toDestination(phoneOrJid);
+      if (!dest || !text) return { sent: false, provider: 'wuzapi', official: false, reason: 'Telefone ou mensagem vazios.' };
+      try {
+        if (typing) {
+          await presence(dest, 'composing');
+          await sleep(Math.min(TYPING_MAX_MS, 500 + String(text).length * TYPING_MS_PER_CHAR));
+          await presence(dest, 'paused');
+        }
+        return ok(await client.sendText(dest, String(text), { id }));
+      } catch (err) {
+        return fail(err);
+      }
+    },
+
+    /** @param {Buffer|string} audio Buffer ou caminho do arquivo (mp3 do TTS ou ogg); mp3 é convertido para ogg/opus. */
+    async sendAudio(phoneOrJid, audio, { id } = {}) {
+      const dest = toDestination(phoneOrJid);
+      if (!dest || !audio) return { sent: false, provider: 'wuzapi', official: false, reason: 'Telefone ou áudio vazios.' };
+      try {
+        let buf = Buffer.isBuffer(audio) ? audio : fs.readFileSync(audio);
+        if (!isOgg(buf)) buf = await convertAudio(buf);
+        await presence(dest, 'composing', 'audio');
+        await sleep(1000);
+        await presence(dest, 'paused', 'audio');
+        return ok(await client.sendAudio(dest, `data:audio/ogg;base64,${buf.toString('base64')}`, { ptt: true, mimetype: 'audio/ogg; codecs=opus', id }));
+      } catch (err) {
+        return fail(err);
+      }
+    },
+
+    /** Último status conhecido, sem rede (para rotas síncronas). */
+    getCachedStatus: () => cached,
+
+    /** Consulta o gateway e devolve no formato de getWhatsAppStatusUnified. */
+    async getStatus() {
+      try {
+        const s = await client.status();
+        if (s.connected && s.loggedIn) {
+          cached = { status: 'connected', qrDataUrl: null, connectedUser: { id: s.jid, name: 'WhatsApp Conectado' }, lastError: null };
+        } else if (s.connected) {
+          let qrDataUrl = null;
+          try {
+            qrDataUrl = (await client.qr()).qrDataUrl;
+          } catch {}
+          cached = { status: qrDataUrl ? 'qr' : 'connecting', qrDataUrl, connectedUser: null, lastError: null };
+        } else {
+          cached = { status: 'disconnected', qrDataUrl: null, connectedUser: null, lastError };
+        }
+      } catch (err) {
+        lastError = err.message;
+        cached = { status: 'disconnected', qrDataUrl: null, connectedUser: null, lastError };
+      }
+      return cached;
+    },
+
+    /** Inicia a sessão (idempotente) e, se `webhookUrl` vier, registra webhook e segredo HMAC. */
+    async connect({ webhookUrl, hmacSecret, events } = {}) {
+      try {
+        if (webhookUrl) await client.setWebhook(webhookUrl, events);
+        if (hmacSecret) await client.setHmac(hmacSecret);
+        await client.connect(events ? { subscribe: events } : {});
+        lastError = null;
+      } catch (err) {
+        lastError = err.message;
+      }
+      return this.getStatus();
+    },
+
+    /** logout=true desvincula o aparelho (exige novo QR); false só derruba a conexão. */
+    async disconnect({ logout = false } = {}) {
+      try {
+        await (logout ? client.logout() : client.disconnect());
+      } catch (err) {
+        lastError = err.message;
+      }
+      return this.getStatus();
+    },
+  };
+}
