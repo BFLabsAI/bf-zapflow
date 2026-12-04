@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import { getSetting, setSetting } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
-import { sendWhatsAppText as sendBaileysText, sendWhatsAppAudio as sendBaileysAudio, getWhatsAppStatus } from './baileys.mjs';
+import { sendWhatsAppText as sendBaileysText, sendWhatsAppAudio as sendBaileysAudio, sendPresence as sendBaileysPresence, getWhatsAppStatus } from './baileys.mjs';
+import { sendHumanized } from './whatsapp-send-queue.mjs';
 
 // Segredo do webhook: vai na URL cadastrada no gateway (?token=) ou no header X-ZapFlow-Token.
 // Sem ele (ou sem a assinatura da Meta), qualquer um que alcançasse o servidor injetava mensagens
@@ -55,24 +56,32 @@ export function getActiveWhatsAppProvider() {
   return 'baileys';
 }
 
-export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
-  const digits = cleanDigits(phone);
-  if (!digits || !text) return { sent: false, reason: 'Telefone ou mensagem vazios.' };
+/** Por que o provedor não consegue enviar agora (null = pronto). Checado antes de entrar na fila. */
+function notReadyReason(provider) {
+  if (provider === 'baileys') return getWhatsAppStatus().status === 'connected' ? null : 'WhatsApp não conectado (salvo na inbox local).';
+  const cfg = getDecryptedConnectionConfig('whatsapp', provider);
+  if (provider === 'meta') return cfg.phoneNumberId && cfg.token ? null : 'API Oficial da Meta não configurada (Phone Number ID ou Token ausente).';
+  if (provider === 'evolution') return cfg.url && cfg.apiKey && cfg.instancia ? null : 'Evolution API incompleta.';
+  if (provider === 'zapi') return cfg.instancia && cfg.token ? null : 'Z-API incompleta.';
+  if (provider === 'uazapi') return cfg.url && cfg.token ? null : 'UAZAPI incompleta.';
+  if (provider === 'waha') return cfg.url ? null : 'WAHA não configurado.';
+  return `Provedor de WhatsApp desconhecido: ${provider}.`;
+}
 
-  const provider = getActiveWhatsAppProvider();
+/** Presença opcional por provedor: só o Baileys mostra "digitando..."; os HTTP apenas esperam o atraso. */
+function presenceFor(provider, digits) {
+  return provider === 'baileys' ? (state) => sendBaileysPresence(digits, state) : undefined;
+}
 
-  if (provider === 'meta') {
-    const cfg = getDecryptedConnectionConfig('whatsapp', 'meta');
-    if (!cfg.phoneNumberId || !cfg.token) {
-      return { sent: false, provider: 'meta', reason: 'API Oficial da Meta não configurada (Phone Number ID ou Token ausente).' };
-    }
-    try {
+// Envio de texto de verdade, um provedor por vez. Roda dentro da fila do destinatário.
+async function postText(provider, digits, text) {
+  const cfg = getDecryptedConnectionConfig('whatsapp', provider);
+  const timeout = AbortSignal.timeout(12000);
+  try {
+    if (provider === 'meta') {
       const resp = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${cfg.token}`,
-          'Content-Type': 'application/json',
-        },
+        headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messaging_product: 'whatsapp',
           recipient_type: 'individual',
@@ -80,112 +89,77 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
           type: 'text',
           text: { preview_url: false, body: String(text) },
         }),
-        signal: AbortSignal.timeout(12000),
+        signal: timeout,
       });
       const json = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        return {
-          sent: false,
-          provider: 'meta',
-          official: true,
-          reason: json?.error?.message || `Meta Cloud API HTTP ${resp.status}`,
-        };
-      }
-      return { sent: true, provider: 'meta', official: true, messageId: json?.messages?.[0]?.id || null };
-    } catch (err) {
-      return { sent: false, provider: 'meta', reason: err?.message || 'Erro de rede na Meta Cloud API.' };
+      if (!resp.ok) return { sent: false, provider, official: true, reason: json?.error?.message || `Meta Cloud API HTTP ${resp.status}` };
+      return { sent: true, provider, official: true, messageId: json?.messages?.[0]?.id || null };
     }
-  }
-
-  if (provider === 'evolution') {
-    const cfg = getDecryptedConnectionConfig('whatsapp', 'evolution');
-    if (!cfg.url || !cfg.apiKey || !cfg.instancia) {
-      return { sent: false, provider: 'evolution', reason: 'Evolution API incompleta.' };
-    }
-    try {
+    if (provider === 'evolution') {
       const base = cfg.url.replace(/\/+$/, '');
       const resp = await fetch(`${base}/message/sendText/${encodeURIComponent(cfg.instancia)}`, {
         method: 'POST',
         headers: { apikey: cfg.apiKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({ number: digits, text: String(text) }),
-        signal: AbortSignal.timeout(12000),
+        signal: timeout,
       });
-      return await httpResult(resp, 'evolution', 'Evolution');
-    } catch (err) {
-      return { sent: false, provider: 'evolution', reason: err?.message || 'Erro Evolution API' };
+      return await httpResult(resp, provider, 'Evolution');
     }
-  }
-
-  if (provider === 'zapi') {
-    const cfg = getDecryptedConnectionConfig('whatsapp', 'zapi');
-    if (!cfg.instancia || !cfg.token) {
-      return { sent: false, provider: 'zapi', reason: 'Z-API incompleta.' };
-    }
-    try {
+    if (provider === 'zapi') {
       const headers = { 'Content-Type': 'application/json' };
       if (cfg.clientToken) headers['Client-Token'] = cfg.clientToken;
       const resp = await fetch(
         `https://api.z-api.io/instances/${encodeURIComponent(cfg.instancia)}/token/${encodeURIComponent(cfg.token)}/send-text`,
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ phone: digits, message: String(text) }),
-          signal: AbortSignal.timeout(12000),
-        }
+        { method: 'POST', headers, body: JSON.stringify({ phone: digits, message: String(text) }), signal: timeout }
       );
-      return await httpResult(resp, 'zapi', 'Z-API');
-    } catch (err) {
-      return { sent: false, provider: 'zapi', reason: err?.message || 'Erro Z-API' };
+      return await httpResult(resp, provider, 'Z-API');
     }
-  }
-
-  if (provider === 'uazapi') {
-    const cfg = getDecryptedConnectionConfig('whatsapp', 'uazapi');
-    if (!cfg.url || !cfg.token) {
-      return { sent: false, provider: 'uazapi', reason: 'UAZAPI incompleta.' };
-    }
-    try {
+    if (provider === 'uazapi') {
       const base = cfg.url.replace(/\/+$/, '');
       const resp = await fetch(`${base}/send/text`, {
         method: 'POST',
         headers: { token: cfg.token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ number: digits, text: String(text) }),
-        signal: AbortSignal.timeout(12000),
+        signal: timeout,
       });
-      return await httpResult(resp, 'uazapi', 'UAZAPI');
-    } catch (err) {
-      return { sent: false, provider: 'uazapi', reason: err?.message || 'Erro UAZAPI' };
+      return await httpResult(resp, provider, 'UAZAPI');
     }
-  }
-
-  if (provider === 'waha') {
-    const cfg = getDecryptedConnectionConfig('whatsapp', 'waha');
-    if (!cfg.url) {
-      return { sent: false, provider: 'waha', reason: 'WAHA não configurado.' };
-    }
-    try {
+    if (provider === 'waha') {
       const base = cfg.url.replace(/\/+$/, '');
       const headers = { 'Content-Type': 'application/json' };
       if (cfg.apiKey) headers['X-Api-Key'] = cfg.apiKey;
       const resp = await fetch(`${base}/api/sendText`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          session: cfg.session || 'default',
-          chatId: `${digits}@c.us`,
-          text: String(text),
-        }),
-        signal: AbortSignal.timeout(12000),
+        body: JSON.stringify({ session: cfg.session || 'default', chatId: `${digits}@c.us`, text: String(text) }),
+        signal: timeout,
       });
-      return await httpResult(resp, 'waha', 'WAHA');
-    } catch (err) {
-      return { sent: false, provider: 'waha', reason: err?.message || 'Erro WAHA' };
+      return await httpResult(resp, provider, 'WAHA');
     }
+    // Baileys local (não oficial)
+    const res = await sendBaileysText(digits, text);
+    return { sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) };
+  } catch (err) {
+    return { sent: false, provider, official: provider === 'meta', reason: err?.message || `Erro de rede (${provider}).` };
   }
+}
 
-  // Fallback: Baileys local (não oficial)
-  const res = await sendBaileysText(phone, text, opts);
-  return { sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) };
+/**
+ * Texto pelo provedor ativo, na fila do destinatário e com o atraso de "digitando...".
+ * @param {{ typing?: boolean }} [opts] typing=false: escrito por uma pessoa, sai sem simular digitação.
+ */
+export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
+  const digits = cleanDigits(phone);
+  if (!digits || !text) return { sent: false, reason: 'Telefone ou mensagem vazios.' };
+  const provider = getActiveWhatsAppProvider();
+  const official = provider === 'meta';
+  const reason = notReadyReason(provider);
+  if (reason) return { sent: false, provider, official, reason };
+  const typing = opts.typing !== false;
+  return sendHumanized(digits, () => postText(provider, digits, text), {
+    textLength: typing ? String(text).length : -1,
+    sendPresence: presenceFor(provider, digits),
+  }).catch((err) => ({ sent: false, provider, official, reason: err?.message || 'Erro ao enviar.' }));
 }
 
 /**
@@ -193,26 +167,23 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
  * devolvem sent:false com o motivo, no mesmo formato do envio de texto.
  */
 export async function sendWhatsAppAudioUnified(phone, filePath) {
-  if (!cleanDigits(phone) || !filePath) return { sent: false, reason: 'Telefone ou arquivo de áudio vazios.' };
+  const digits = cleanDigits(phone);
+  if (!digits || !filePath) return { sent: false, reason: 'Telefone ou arquivo de áudio vazios.' };
   const provider = getActiveWhatsAppProvider();
   if (provider !== 'baileys') {
     return { sent: false, provider, official: provider === 'meta', reason: `O provedor "${provider}" ainda não envia áudio por aqui (a nota de voz fica salva só na conversa).` };
   }
-  const res = await sendBaileysAudio(phone, filePath);
-  return { sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) };
+  const reason = notReadyReason(provider);
+  if (reason) return { sent: false, provider, official: false, reason: reason.replace('salvo na inbox local', 'áudio salvo na conversa local') };
+  return sendHumanized(digits, async () => {
+    const res = await sendBaileysAudio(digits, filePath);
+    return { sent: Boolean(res.sentViaWhatsApp), provider, official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) };
+  }, { textLength: 40, presence: 'recording', sendPresence: presenceFor(provider, digits) }).catch((err) => ({ sent: false, provider, official: false, reason: err?.message || 'Erro ao enviar áudio.' }));
 }
 
 /** O provedor ativo está pronto para enviar? (Baileys: sessão conectada; os demais: credenciais preenchidas.) */
 export function isWhatsAppReady() {
-  const provider = getActiveWhatsAppProvider();
-  if (provider === 'baileys') return getWhatsAppStatus().status === 'connected';
-  const cfg = getDecryptedConnectionConfig('whatsapp', provider);
-  if (provider === 'meta') return Boolean(cfg.phoneNumberId && cfg.token);
-  if (provider === 'evolution') return Boolean(cfg.url && cfg.apiKey && cfg.instancia);
-  if (provider === 'zapi') return Boolean(cfg.instancia && cfg.token);
-  if (provider === 'uazapi') return Boolean(cfg.url && cfg.token);
-  if (provider === 'waha') return Boolean(cfg.url);
-  return false;
+  return notReadyReason(getActiveWhatsAppProvider()) === null;
 }
 
 export function getWhatsAppStatusUnified() {
