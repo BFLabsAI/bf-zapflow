@@ -3,6 +3,7 @@
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
 import { db, getSetting, setSetting, uid } from './db.mjs';
 import { processIncomingMessage } from './ai.mjs';
+import { normalizePhone, phoneVariants } from './phone.mjs';
 import { wasSentByZapFlow } from './whatsapp-send-queue.mjs';
 
 const FUSO = 'America/Sao_Paulo';
@@ -122,6 +123,17 @@ export function pickRuleReply({ text, name, isNew, lastAutoAt }) {
   return null;
 }
 
+/**
+ * Contato pelo telefone, em qualquer escrita (com ou sem o 9º dígito de celular BR, com máscara etc.).
+ * Contatos antigos foram salvos sem o 9º dígito: continuam sendo encontrados.
+ */
+export function findContactByPhone(phone) {
+  const variants = phoneVariants(phone);
+  if (!variants.length) return undefined;
+  const marks = variants.map(() => '?').join(',');
+  return db.prepare(`SELECT * FROM contacts WHERE phone IN (${marks}) ORDER BY (phone = ?) DESC LIMIT 1`).get(...variants, variants[0]);
+}
+
 const lastAuto = new Map(); // contactId -> timestamp da última automática de horário
 
 // Envia sem derrubar o fluxo, mas devolve o resultado (o erro não some).
@@ -167,12 +179,12 @@ function recordSendResult(messageId, result) {
  * @param {{ phone: string, text: string, waId?: string }} input
  */
 export function recordOutgoingFromPhone({ phone, text, waId }) {
-  const clean = String(phone || '').replace(/\D/g, '');
+  const clean = normalizePhone(phone);
   const body = String(text || '').trim();
   if (!clean || !body) return null;
   // Mensagem que o próprio ZapFlow acabou de enviar volta como eco: não é "enviada pelo celular".
   if (waId && wasSentByZapFlow(waId)) return { duplicate: true, echo: true };
-  const contact = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(clean);
+  const contact = findContactByPhone(phone);
   if (!contact) return { ignored: true };
   const now = new Date().toISOString();
   const id = uid('msg');
@@ -250,7 +262,7 @@ function scheduleAiReply(contactId, text, send, waitMs) {
  * @param {{ phone: string, name?: string, text: string, waId?: string, send: (text: string) => Promise<any>, meta?: object, skipAutomation?: boolean }} input
  */
 export async function handleInboundMessage({ phone, name, text, waId, send, meta = {}, skipAutomation = false }) {
-  const clean = String(phone || '').replace(/\D/g, '');
+  const clean = normalizePhone(phone);
   const body = String(text || '').trim();
   if (!clean || !body) return null;
   // A Meta reenvia o webhook quando não recebe 200 a tempo, e o Baileys pode reentregar
@@ -263,7 +275,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   let isNew = false;
   db.exec('BEGIN');
   try {
-    contact = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(clean);
+    contact = findContactByPhone(phone);
     isNew = !contact;
     if (!contact) {
       const cid = uid('cnt');

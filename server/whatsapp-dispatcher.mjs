@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { getSetting, setSetting } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
 import { sendWhatsAppText as sendBaileysText, sendWhatsAppAudio as sendBaileysAudio, sendPresence as sendBaileysPresence, getWhatsAppStatus } from './baileys.mjs';
+import { normalizePhone, parseWhatsAppId, firstPhone } from './phone.mjs';
 import { sendHumanized, rememberSentId, wasSentByZapFlow } from './whatsapp-send-queue.mjs';
 
 // Segredo do webhook: vai na URL cadastrada no gateway (?token=) ou no header X-ZapFlow-Token.
@@ -279,10 +280,10 @@ export function parseWebhookBody(body) {
         const val = change.value || {};
         const contacts = val.contacts || [];
         for (const msg of val.messages || []) {
-          const from = cleanDigits(msg.from);
+          const from = normalizePhone(msg.from);
           const text = msg.text?.body || msg.button?.text || msg.interactive?.button_reply?.title || '';
           if (!from || !text) continue;
-          const contactName = contacts.find((c) => cleanDigits(c.wa_id) === from)?.profile?.name || from;
+          const contactName = contacts.find((c) => normalizePhone(c.wa_id) === from)?.profile?.name || from;
           events.push({ direction: 'in', phone: from, name: contactName, text, waId: msg.id, provider: 'meta' });
         }
       }
@@ -298,9 +299,9 @@ export function parseWebhookBody(body) {
     // Em mensagem nossa o cliente é o destinatário. @lid não traz o número do cliente; grupos e
     // status não são conversa de atendimento.
     const jid = String(p.fromMe ? p.to || '' : p.from || '');
-    const direct = jid.endsWith('@c.us') || jid.endsWith('@s.whatsapp.net');
+    const direct = parseWhatsAppId(jid).kind === 'phone' && jid.includes('@');
     if ((body.event === 'message' || body.event === 'message.any') && direct && p.body) {
-      const phone = cleanDigits(jid.split('@')[0]);
+      const phone = normalizePhone(jid);
       events.push({
         direction: p.fromMe ? 'out' : 'in',
         phone,
@@ -317,7 +318,11 @@ export function parseWebhookBody(body) {
   const fromMe = Boolean(body.fromMe || body.data?.key?.fromMe || body.message?.fromMe);
   const remoteJid = body.data?.key?.remoteJid || body.message?.chatid || body.chatId || '';
   // Em mensagem nossa, "from" é o nosso número: o cliente é o chat.
-  const phone = cleanDigits(fromMe ? remoteJid || body.phone || body.to || '' : body.phone || body.from || remoteJid || '');
+  // Só telefone de verdade serve de identidade: um @lid (identificador interno) não vira contato.
+  const key = body.data?.key || {};
+  const phone = fromMe
+    ? firstPhone(remoteJid, key.remoteJidAlt, body.phone, body.to)
+    : firstPhone(body.phone, body.from, key.remoteJidAlt, key.senderPn, remoteJid);
   const text =
     body.text?.message ||
     body.message?.conversation ||

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, localDate, setSetting, uid } from './db.mjs';
+import { normalizePhone } from './phone.mjs';
 import { handleInboundMessage, recordOutgoingFromPhone, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation } from './inbound.mjs';
 import {
   securityHeadersMiddleware,
@@ -926,7 +927,7 @@ app.post('/api/contacts', (req, res) => {
   if (!name || !phone) return res.status(400).json({ error: 'Nome e telefone são obrigatórios.' });
   const id = uid('cnt');
   const now = new Date().toISOString();
-  const cleanPhone = String(phone).replace(/\D/g, '') || phone;
+  const cleanPhone = normalizePhone(phone) || String(phone).replace(/\D/g, '') || phone;
   try {
     db.prepare(
       'INSERT INTO contacts (id, name, phone, stage, niche, deal_value, dossier_json, last_message_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'

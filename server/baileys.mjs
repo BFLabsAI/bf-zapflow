@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import { handleInboundMessage, recordOutgoingFromPhone } from './inbound.mjs';
 import { transcribeAudio } from './transcribe.mjs';
 import { db } from './db.mjs';
+import { normalizePhone, parseWhatsAppId } from './phone.mjs';
 import { createSendQueue, sendHumanized, rememberSentId, wasSentByZapFlow } from './whatsapp-send-queue.mjs';
 
 // Conversa @lid sem o número real (senderPn): o contato fica com os dígitos do LID e a resposta
@@ -199,7 +200,7 @@ export async function connectWhatsApp() {
           // Em conversa @lid o número do cliente não vem na chave: usa o que já foi visto nas mensagens dele.
           const phone = remoteJid.endsWith('@lid')
             ? db.prepare('SELECT phone FROM wa_jids WHERE jid = ?').get(remoteJid)?.phone
-            : remoteJid.replace(/[:@].+$/, '');
+            : normalizePhone(remoteJid);
           if (!phone) continue;
           try {
             recordOutgoingFromPhone({ phone, text: outText, waId: m.key.id });
@@ -230,8 +231,9 @@ export async function connectWhatsApp() {
 
         // Contas novas chegam como @lid: o número real vem em senderPn.
         const pnJid = remoteJid.endsWith('@lid') ? m.key.senderPn || remoteJid : remoteJid;
-        const phone = pnJid.replace(/[:@].+$/, '');
+        const phone = normalizePhone(pnJid);
         if (pnJid.endsWith('@lid')) rememberJid(phone, remoteJid);
+        else if (parseWhatsAppId(pnJid).id && parseWhatsAppId(pnJid).id !== phone) rememberJid(phone, `${parseWhatsAppId(pnJid).id}@s.whatsapp.net`); // conta BR sem o 9º dígito: responde no JID real
         try {
           await handleInboundMessage({
             phone,
