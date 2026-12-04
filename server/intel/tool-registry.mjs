@@ -1268,8 +1268,10 @@ async function executeToolBody(name, args, { allowSensitive }) {
         }),
       };
     case 'compare_periods': {
+      // O plano da IA às vezes manda current/previous como texto ("hoje"): só vale {from, to} com datas.
+      const isWindow = (w) => w && typeof w.from === 'string' && typeof w.to === 'string' && !Number.isNaN(Date.parse(w.from)) && !Number.isNaN(Date.parse(w.to));
       const windows =
-        args.current && args.previous
+        isWindow(args.current) && isWindow(args.previous)
           ? { current: args.current, previous: args.previous }
           : resolveComparePeriods(String(args.question || args.q || ''));
       if (!windows) {
