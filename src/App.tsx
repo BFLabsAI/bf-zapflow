@@ -231,7 +231,8 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [composerText, setComposerText] = useState('');
   const composerRef = useRef<HTMLInputElement>(null);
-  const [sendMode, setSendMode] = useState<'human' | 'simulate_client'>('human');
+  // O chat do atendente sempre escreve no WhatsApp real. O modo "simular cliente" saiu da tela: confundia e a IA respondia mesmo pausada.
+  const sendMode = 'human' as const;
   const [sending, setSending] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -691,7 +692,6 @@ export default function App() {
   const openContactRef = useRef(selectedContactId);
   useEffect(() => {
     openContactRef.current = selectedContactId;
-    setSendMode('human'); // trocar de conversa sempre volta para o envio real; o teste é escolha explícita
   }, [selectedContactId]);
 
   const loadMessages = async (cid: string) => {
@@ -911,7 +911,6 @@ export default function App() {
       const out = await res.json().catch(() => ({}));
       if (!res.ok || !out.text) throw new Error(out.error || `o servidor respondeu ${res.status}`);
       if (contactId !== openContactRef.current) return;
-      setSendMode('human');
       setComposerText(String(out.text).replace(/\s*\n+\s*/g, ' '));
       requestAnimationFrame(() => composerRef.current?.focus());
       showToast(out.source === 'ia' ? 'A IA escreveu o follow-up. Ajuste e envie.' : 'Follow-up do modelo no campo. Ajuste e envie.');
@@ -2082,9 +2081,7 @@ export default function App() {
                             placeholder={
                               uploadingMedia
                                 ? 'Processando mídia...'
-                                : sendMode === 'simulate_client'
-                                  ? 'TESTE: você escreve como o cliente; nada vai pro WhatsApp'
-                                  : 'Escreva no WhatsApp, envie foto ou grave sua voz...'
+                                : 'Escreva no WhatsApp, envie foto ou grave sua voz...'
                             }
                             value={composerText}
                             onChange={(e) => setComposerText(e.target.value)}
@@ -2133,22 +2130,9 @@ export default function App() {
                       )}
 
                       <div className="composer-meta">
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                          <button
-                            type="button"
-                            className={`composer-mode-pill ${sendMode === 'simulate_client' ? 'on' : ''}`}
-                            onClick={() => setSendMode('simulate_client')}
-                          >
-                            Teste (como cliente)
-                          </button>
-                          <button
-                            type="button"
-                            className={`composer-mode-pill ${sendMode === 'human' ? 'on' : ''}`}
-                            onClick={() => setSendMode('human')}
-                          >
-                            WhatsApp real
-                          </button>
-                        </div>
+                        <span className="composer-mode-pill on" title="O que você escreve aqui sai pelo WhatsApp conectado">
+                          WhatsApp real
+                        </span>
                         <select
                           className="composer-voice-sel"
                           aria-label="Escolher voz IA"
