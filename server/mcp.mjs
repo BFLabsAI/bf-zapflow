@@ -21,7 +21,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'send_whatsapp_message',
-    description: 'Envia uma mensagem no WhatsApp (via Baileys se conectado) e registra na Inbox.',
+    description: 'Envia uma mensagem no WhatsApp (pelo provedor de WhatsApp ativo) e registra na Inbox.',
     inputSchema: {
       type: 'object',
       properties: { contact_id: { type: 'string' }, text: { type: 'string' } },

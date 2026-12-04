@@ -27,7 +27,7 @@ Armazenados em `settings` (SQLite), tipicamente plaintext:
 - `voice_config.elevenLabsKey` / openai key
 - `pix_config.key`
 - `mcp_token`
-- Sessão Baileys em `data/baileys-auth/`
+- Sessão do WhatsApp fica na WuzAPI (fora do processo e do volume do ZapFlow)
 
 UI mascara parcialmente chaves AI no bootstrap; não tratar isso como cofre.
 

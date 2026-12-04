@@ -1,75 +1,41 @@
 # WhatsApp e comunicação
 
-Fonte principal: `server/baileys.mjs`, rotas em `server/index.mjs`, TTS `server/voice.mjs`.
+Atualizado na troca do Baileys pela WuzAPI ([ADR 0001](../adr/0001-wuzapi-substitui-baileys.md), [arquitetura](../arquitetura/whatsapp-wuzapi.md)). O estado anterior (Baileys embutido, sessão em `data/`) é histórico e foi removido.
+
+Fonte principal: `server/whatsapp-wuzapi.mjs` e `server/providers/wuzapi/`, `server/whatsapp-dispatcher.mjs`, rotas em `server/index.mjs`, TTS `server/voice.mjs`.
 
 ## Conexão
 
-- Biblioteca: `@whiskeysockets/baileys`.
-- Auth multifile: `data/baileys-auth/`.
-- Fluxo: `connectWhatsApp()` → QR (`qrDataUrl`) → status `disconnected|connecting|qr|connected`.
-- HTTP: `GET/POST /api/whatsapp/status|connect|disconnect`.
-
-**Limitação:** ao desconectar, há flag de reconnect, mas **não** há loop automático comprovado chamando `connectWhatsApp()` de novo após queda.
+- Transporte: WuzAPI (BF Labs, fork do whatsmeow) em container; a sessão fica lá, fora do processo do ZapFlow.
+- Pareamento por QR dentro de Conexões → WhatsApp (e no onboarding): `connect` cadastra webhook, HMAC e eventos e devolve o QR.
+- HTTP: `GET/POST /api/whatsapp/status|connect|disconnect`; status `disconnected|connecting|qr|connected` consultado no gateway.
+- Provedor padrão sem Meta configurada: `wuzapi`.
 
 ## Recepção
 
-- Evento `messages.upsert` tipo `notify`.
-- Ignora: `fromMe`, grupos `@g.us`, `status@broadcast`.
-- Corpo: conversation / extendedText / caption de imagem.
-- **Mídia/áudio sem caption:** body vazio → mensagem ignorada (sem STT inbound).
-
-## Armazenamento
-
-1. Resolve/cria `contacts` por telefone normalizado.
-2. Insert `messages` (`sender='client'`, `meta_json.waId`).
-3. Atualiza `last_message_at`.
-4. Se `ai_config.autoReply !== false` → `processIncomingMessage` → envia texto.
+- Webhook `POST /api/whatsapp/webhook/wuzapi`: token na URL + HMAC (`x-hmac-signature`) sobre o corpo cru; responde 200 e processa depois.
+- Dedup atômica por `messages.wa_id`; grupos e status ignorados; `fromMe` pausa a IA (eco do próprio envio é reconhecido).
+- Mídia (áudio, imagem, documento) baixada na hora para `data/media`; áudio transcrito se houver provedor em Conexões → Transcrição.
+- LID sem telefone: contato pelos dígitos do LID e resposta ao JID `@lid` (tabela `whatsapp_jids`).
 
 ## Envio
 
-- `sendWhatsAppText(phone, text)` → JID `{phone}@s.whatsapp.net`.
-- `sendWhatsAppAudio` para áudio gerado.
+- Envio único pelo dispatcher (`sendWhatsAppTextUnified`, `sendWhatsAppAudioUnified`), com fila por destinatário e "digitando…".
+- Áudio TTS (mp3) convertido para ogg/opus por ffmpeg e enviado como nota de voz.
 - Usado por Inbox, MCP, Pix, propostas.
 
 ## Identificação de clientes
 
-- Chave: `contacts.phone` UNIQUE.
+- Chave: `contacts.phone` UNIQUE (normalizado, 9º dígito BR).
 - Atribuição de campanha: código `ZFxxxxx` no texto → `attributeFromText` (`tracking.mjs`).
-
-## Templates
-
-- Não há motor de templates WhatsApp Business Cloud.
-- “Templates” de produto/pitch existem no catálogo/propostas, não como HSM Meta.
-
-## Webhooks
-
-- **Não** há webhook HTTP inbound do WhatsApp Cloud.
-- Canal = socket Baileys persistente.
-
-## Áudio
-
-| Direção | Comportamento |
-|---|---|
-| Outbound TTS | `voice.mjs`: builtin MsEdgeTTS, elevenlabs, openai, voicestudio |
-| Inbound | Sem transcrição automática |
-| `autoVoiceReply` | Setting existe; **não** usado no inbound WA |
-
-Arquivos em `data/audio/`, servidos em `/api/audio` (sem auth).
-
-## Histórico
-
-- Tabela `messages` por `contact_id`.
-- Inbox carrega via bootstrap/APIs de contato.
-- Consulta Context Engine lê últimas msgs (limite).
 
 ## Provedor
 
-- Baileys (não-oficial) — risco de ban/quebra de sessão inerente ao modelo.
-- Número efetivo depende da sessão autenticada.
+- WuzAPI é não oficial: risco de bloqueio do número; usar proxy próprio por instância. Meta Cloud API segue como opção oficial.
+- Evolution, Z-API, UAZAPI e WAHA continuam disponíveis pelo webhook genérico.
 
-## Limitações (confirmadas no código)
+## Limitações
 
 - Sem multi-device enterprise / filas de atendimento humanas avançadas.
-- Sem labels/broadcast API Meta.
-- Sem reconstrução de mídia rica no CRM.
-- Grupo ignorado.
+- Sem labels/broadcast API Meta; grupo ignorado.
+- Quem usava o QR local precisa parear de novo pela WuzAPI.

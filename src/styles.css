@@ -18032,7 +18032,7 @@ html[data-theme='dark'] .auth-error {
 @keyframes pedagio-heart { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.14); } 30% { transform: scale(1); } 45% { transform: scale(1.08); } }
 @media (prefers-reduced-motion: reduce) { .pedagio-dedica-icon { animation: none; } }
 
-/* ---------- Instalação dentro do onboarding + aviso Baileys ---------- */
+/* ---------- Instalação dentro do onboarding + aviso do QR Code ---------- */
 .onb-overlay.is-setup { position: fixed; z-index: 90; }
 .onb-overlay.is-setup .onb-rail-step { cursor: default; }
 .onb-sec-pill { margin-top: auto; align-self: flex-start; white-space: normal; line-height: 1.4; }

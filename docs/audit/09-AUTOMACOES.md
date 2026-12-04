@@ -3,7 +3,7 @@
 ## Inventário do que roda de verdade
 
 ### 1) Auto-reply WhatsApp
-- **Gatilho:** mensagem inbound Baileys
+- **Gatilho:** mensagem inbound (webhook WuzAPI)
 - **Condição:** `ai_config.autoReply !== false`
 - **Ação:** `processIncomingMessage` + `sendWhatsAppText`
 - **Falha:** fallback texto se BYOK falhar; erros de rede WA não têm fila de retry dedicada
@@ -42,7 +42,7 @@
 
 - Não há Bull/Rabbit/SQS.
 - Timeouts em fetch (ex. 20s catalog).
-- Baileys event-driven no processo.
+- Webhook da WuzAPI event-driven (200 imediato, processa depois).
 
 ## Tratamento de falhas
 

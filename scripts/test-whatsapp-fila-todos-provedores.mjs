@@ -1,5 +1,5 @@
 /**
- * A fila por destinatário e o atraso de "digitando..." valem para qualquer provedor (não só o Baileys):
+ * A fila por destinatário e o atraso de "digitando..." valem para qualquer provedor (não só o do QR):
  * mensagens para o mesmo número saem uma de cada vez e espaçadas; números diferentes não esperam um ao outro.
  *   NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-whatsapp-fila-todos-provedores.mjs
  */

@@ -12,7 +12,7 @@ Fonte: `src/App.tsx` (`NavTab`, `agentsSubTab`, `connSubTab`, `cashSubTab`). Per
 
 - Lista de contatos + thread de `messages`.
 - Envio texto/áudio; painel de contato.
-- Dependência: Baileys conectado para entrega real.
+- Dependência: WuzAPI conectada para entrega real.
 
 ## Funil & Pedidos (`kanban`)
 
@@ -53,7 +53,7 @@ Subtabs:
 
 | Sub | Função |
 |---|---|
-| `wa` | Status/QR Baileys |
+| `wa` | Status/QR WuzAPI |
 | `voice` | voice_config TTS |
 | `ai` | ai_config BYOK |
 | `mcp` | token MCP / info |

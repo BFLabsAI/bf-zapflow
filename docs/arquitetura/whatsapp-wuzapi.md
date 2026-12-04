@@ -72,6 +72,14 @@ Autenticação por token da instância no header; rotas de admin só na criaçã
 
 Nomes exatos de rota e campos ficam no módulo `server/providers/wuzapi/` e nos testes, que são a fonte de verdade.
 
+## Operação
+
+- **`WEBHOOK_FORMAT=json` obrigatório** no gateway. O formato `form` não é suportado: o webhook recebe 415 e o status mostra "Configure WEBHOOK_FORMAT=json no gateway".
+- Salvar a configuração (token, HMAC, URLs) reaplica webhook e HMAC no gateway sem pedir novo QR; se falhar, a tela avisa "Reconecte para aplicar".
+- Primeiro envio a celular BR sem JID conhecido consulta `/user/check`, grava o JID real em `whatsapp_jids` (pode não ter o 9º dígito) e falha com motivo claro se o número não está no WhatsApp.
+- "Desconectar" só derruba a conexão; "Desvincular aparelho" faz logout e exige novo QR.
+- O webhook da WuzAPI aceita corpo de até 40 MB (mídia em base64).
+
 ## Segurança
 
 - Token de instância e segredo HMAC ficam em configuração cifrada do ZapFlow (`getDecryptedConnectionConfig`); nunca em docs, logs ou git.

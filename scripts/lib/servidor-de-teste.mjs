@@ -51,7 +51,7 @@ export async function startTestServer() {
     try {
       json = JSON.parse(text);
     } catch {}
-    return { status: res.status, json, text };
+    return { status: res.status, json, text, headers: res.headers };
   };
 
   const admin = { name: 'Admin Teste', email: 'admin@teste.local', password: 'SenhaForte123' };
