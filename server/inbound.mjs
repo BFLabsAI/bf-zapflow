@@ -3,11 +3,9 @@
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
 import { db, getSetting, setSetting, uid } from './db.mjs';
 import { processIncomingMessage } from './ai.mjs';
+import { wasSentByZapFlow } from './whatsapp-send-queue.mjs';
 
 const FUSO = 'America/Sao_Paulo';
-
-// Busca rápida pelo id da mensagem no WhatsApp, para ignorar reentregas.
-db.exec("CREATE INDEX IF NOT EXISTS idx_messages_wa_id ON messages (json_extract(meta_json, '$.waId'))");
 
 // Até quando as respostas automáticas (regras e IA) ficam pausadas neste contato.
 try {
@@ -141,12 +139,25 @@ async function sendSafely(send, text) {
 function recordSendResult(messageId, result) {
   if (!messageId) return;
   const sent = Boolean(result.sent ?? result.sentViaWhatsApp);
-  db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.sent', json(?), '$.reason', ?, '$.waId', ?) WHERE id = ?").run(
-    sent ? 'true' : 'false',
-    sent ? null : result.reason || 'Não enviada pelo WhatsApp.',
-    result.waId || null,
-    messageId
-  );
+  const waId = result.messageId || result.waId || null;
+  // Se o eco da própria mensagem já entrou como "enviada pelo celular", fica só a original.
+  if (waId) db.prepare("DELETE FROM messages WHERE wa_id = ? AND id != ? AND json_extract(meta_json, '$.fromPhone') = 1").run(waId, messageId);
+  try {
+    db.prepare("UPDATE messages SET wa_id = ?, meta_json = json_set(meta_json, '$.sent', json(?), '$.reason', ?, '$.waId', ?) WHERE id = ?").run(
+      waId,
+      sent ? 'true' : 'false',
+      sent ? null : result.reason || 'Não enviada pelo WhatsApp.',
+      waId,
+      messageId
+    );
+  } catch (err) {
+    // Id já usado por outra mensagem (índice único): registra o resultado sem o id.
+    db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.sent', json(?), '$.reason', ?) WHERE id = ?").run(
+      sent ? 'true' : 'false',
+      sent ? null : result.reason || 'Não enviada pelo WhatsApp.',
+      messageId
+    );
+  }
 }
 
 /**
@@ -159,16 +170,17 @@ export function recordOutgoingFromPhone({ phone, text, waId }) {
   const clean = String(phone || '').replace(/\D/g, '');
   const body = String(text || '').trim();
   if (!clean || !body) return null;
-  if (waId && db.prepare("SELECT 1 FROM messages WHERE json_extract(meta_json, '$.waId') = ? LIMIT 1").get(waId)) {
-    return { duplicate: true };
-  }
+  // Mensagem que o próprio ZapFlow acabou de enviar volta como eco: não é "enviada pelo celular".
+  if (waId && wasSentByZapFlow(waId)) return { duplicate: true, echo: true };
   const contact = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(clean);
   if (!contact) return { ignored: true };
   const now = new Date().toISOString();
   const id = uid('msg');
-  db.prepare(
-    "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'human', 'Celular', ?, ?, ?)"
-  ).run(id, contact.id, body, JSON.stringify({ waId: waId || null, fromPhone: true, sent: true }), now);
+  // O índice único em wa_id decide a duplicidade (inclusive entre requisições simultâneas).
+  const ins = db.prepare(
+    "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, wa_id, created_at) VALUES (?, ?, 'human', 'Celular', ?, ?, ?, ?) ON CONFLICT(wa_id) DO NOTHING"
+  ).run(id, contact.id, body, JSON.stringify({ waId: waId || null, fromPhone: true, sent: true }), waId ? String(waId) : null, now);
+  if (Number(ins.changes) === 0) return { duplicate: true };
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   pauseAutomation(contact.id);
   return { contactId: contact.id, messageId: id };
@@ -243,26 +255,38 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   if (!clean || !body) return null;
   // A Meta reenvia o webhook quando não recebe 200 a tempo, e o Baileys pode reentregar
   // mensagens ao reconectar: a mesma mensagem não pode ser salva nem respondida duas vezes.
-  if (waId && db.prepare("SELECT 1 FROM messages WHERE json_extract(meta_json, '$.waId') = ? LIMIT 1").get(waId)) {
-    return { duplicate: true };
-  }
   const now = new Date().toISOString();
 
-  let contact = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(clean);
-  const isNew = !contact;
-  if (!contact) {
-    const cid = uid('cnt');
-    db.prepare(
-      "INSERT INTO contacts (id, name, phone, stage, niche, deal_value, dossier_json, last_message_at, created_at) VALUES (?, ?, ?, 'novo', 'geral', 0, '{}', ?, ?)"
-    ).run(cid, name || `Lead ${clean.slice(-4)}`, clean, now, now);
-    contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(cid);
-  } else {
-    db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
+  // Contato e mensagem entram juntos. O índice único em wa_id é quem recusa a reentrega, de forma
+  // atômica: se a mensagem já existe, nada do que veio com ela (contato novo incluso) é gravado.
+  let contact;
+  let isNew = false;
+  db.exec('BEGIN');
+  try {
+    contact = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(clean);
+    isNew = !contact;
+    if (!contact) {
+      const cid = uid('cnt');
+      db.prepare(
+        "INSERT INTO contacts (id, name, phone, stage, niche, deal_value, dossier_json, last_message_at, created_at) VALUES (?, ?, ?, 'novo', 'geral', 0, '{}', ?, ?)"
+      ).run(cid, name || `Lead ${clean.slice(-4)}`, clean, now, now);
+      contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(cid);
+    }
+    const ins = db.prepare(
+      "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, wa_id, created_at) VALUES (?, ?, 'client', NULL, ?, ?, ?, ?) ON CONFLICT(wa_id) DO NOTHING"
+    ).run(uid('msg'), contact.id, body, JSON.stringify({ ...(waId ? { waId } : {}), ...meta }), waId ? String(waId) : null, now);
+    if (Number(ins.changes) === 0) {
+      db.exec('ROLLBACK');
+      return { duplicate: true };
+    }
+    if (!isNew) db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {}
+    throw err;
   }
-
-  db.prepare(
-    "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'client', NULL, ?, ?, ?)"
-  ).run(uid('msg'), contact.id, body, JSON.stringify({ ...(waId ? { waId } : {}), ...meta }), now);
 
   // Mídia sem texto (áudio sem transcrição, foto sem legenda): fica salva para o atendente, sem resposta automática.
   if (skipAutomation) return { contactId: contact.id, skipped: true };

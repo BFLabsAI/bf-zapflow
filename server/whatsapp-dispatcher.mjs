@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { getSetting, setSetting } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
 import { sendWhatsAppText as sendBaileysText, sendWhatsAppAudio as sendBaileysAudio, sendPresence as sendBaileysPresence, getWhatsAppStatus } from './baileys.mjs';
-import { sendHumanized } from './whatsapp-send-queue.mjs';
+import { sendHumanized, rememberSentId, wasSentByZapFlow } from './whatsapp-send-queue.mjs';
 
 // Segredo do webhook: vai na URL cadastrada no gateway (?token=) ou no header X-ZapFlow-Token.
 // Sem ele (ou sem a assinatura da Meta), qualquer um que alcançasse o servidor injetava mensagens
@@ -54,6 +54,12 @@ export function getActiveWhatsAppProvider() {
   const metaCfg = getDecryptedConnectionConfig('whatsapp', 'meta');
   if (metaCfg.phoneNumberId && metaCfg.token) return 'meta';
   return 'baileys';
+}
+
+/** Guarda o id do que foi enviado: o gateway devolve a mensagem como eco (fromMe) e ela não é "do celular". */
+function lembrarEnvio(result) {
+  if (result?.sent && result.messageId) rememberSentId(result.messageId);
+  return result;
 }
 
 /** Por que o provedor não consegue enviar agora (null = pronto). Checado antes de entrar na fila. */
@@ -156,7 +162,7 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
   const reason = notReadyReason(provider);
   if (reason) return { sent: false, provider, official, reason };
   const typing = opts.typing !== false;
-  return sendHumanized(digits, () => postText(provider, digits, text), {
+  return sendHumanized(digits, async () => lembrarEnvio(await postText(provider, digits, text)), {
     textLength: typing ? String(text).length : -1,
     sendPresence: presenceFor(provider, digits),
   }).catch((err) => ({ sent: false, provider, official, reason: err?.message || 'Erro ao enviar.' }));
@@ -177,7 +183,7 @@ export async function sendWhatsAppAudioUnified(phone, filePath) {
   if (reason) return { sent: false, provider, official: false, reason: reason.replace('salvo na inbox local', 'áudio salvo na conversa local') };
   return sendHumanized(digits, async () => {
     const res = await sendBaileysAudio(digits, filePath);
-    return { sent: Boolean(res.sentViaWhatsApp), provider, official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) };
+    return lembrarEnvio({ sent: Boolean(res.sentViaWhatsApp), provider, official: false, messageId: res.waId || null, ...(res.reason ? { reason: res.reason } : {}) });
   }, { textLength: 40, presence: 'recording', sendPresence: presenceFor(provider, digits) }).catch((err) => ({ sent: false, provider, official: false, reason: err?.message || 'Erro ao enviar áudio.' }));
 }
 
@@ -207,7 +213,7 @@ export function getWhatsAppStatusUnified() {
   };
 }
 
-export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
+export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage, onOutgoingFromPhone }) {
   // Official Meta Cloud API Webhook Verification
   app.get('/api/whatsapp/webhook', (req, res) => {
     const mode = req.query['hub.mode'];
@@ -244,74 +250,111 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
         return res.status(401).json({ error: 'Webhook sem assinatura da Meta e sem token válido. Use a URL mostrada em Conexões → WhatsApp.' });
       }
 
+      // Responde 200 já: o gateway (Meta, Evolution, WAHA...) reenvia o webhook quando a resposta demora,
+      // e a IA pode levar segundos. O processamento segue depois, com erro registrado no log.
       const body = req.body || {};
-      // 1) Official Meta Cloud API payload
-      if (Array.isArray(body.entry)) {
-        for (const entry of body.entry) {
-          for (const change of entry.changes || []) {
-            const val = change.value || {};
-            const contacts = val.contacts || [];
-            for (const msg of val.messages || []) {
-              const from = cleanDigits(msg.from);
-              const text = msg.text?.body || msg.button?.text || msg.interactive?.button_reply?.title || '';
-              if (!from || !text) continue;
-              const contactName = contacts.find((c) => cleanDigits(c.wa_id) === from)?.profile?.name || from;
-              if (typeof onIncomingMessage === 'function') {
-                await onIncomingMessage({ phone: from, name: contactName, text, waId: msg.id, provider: 'meta' });
-              }
-            }
-          }
-        }
-        return res.status(200).json({ ok: true, provider: 'meta' });
-      }
-
-      // 2) WAHA (qualquer motor: WEBJS, NOWEB, GOWS):
-      //    { event: 'message', session, payload: { id, from: '5566...@c.us', fromMe, body } }
-      //    https://waha.devlike.pro/docs/how-to/events/
-      if (typeof body.event === 'string' && body.payload && typeof body.payload === 'object') {
-        const p = body.payload;
-        const jid = String(p.from || '');
-        // @lid não traz o número do cliente; grupos e status não são conversa de atendimento.
-        const direct = jid.endsWith('@c.us') || jid.endsWith('@s.whatsapp.net');
-        if (body.event === 'message' && !p.fromMe && direct && p.body && typeof onIncomingMessage === 'function') {
-          const phone = cleanDigits(jid.split('@')[0]);
-          await onIncomingMessage({
-            phone,
-            name: p._data?.notifyName || p._data?.pushName || phone,
-            text: String(p.body),
-            waId: p.id,
-            provider: 'waha',
-          });
-        }
-        return res.status(200).json({ ok: true, provider: 'waha' });
-      }
-
-      // 3) Generic webhook payload (Evolution / Z-API / UAZAPI)
-      const phone = cleanDigits(body.phone || body.from || body.data?.key?.remoteJid || '');
-      const text =
-        body.text?.message ||
-        body.message?.conversation ||
-        body.data?.message?.conversation ||
-        body.data?.message?.extendedTextMessage?.text ||
-        body.body ||
-        '';
-      // Grupo, status, canal e mensagem que o próprio número mandou não são atendimento:
-      // responder geraria conversa em laço ou a IA falando dentro de grupo.
-      const chat = String(body.data?.key?.remoteJid || body.message?.chatid || body.chatId || body.phone || body.from || '');
-      const fromMe = Boolean(body.fromMe || body.data?.key?.fromMe || body.message?.fromMe);
-      const notChat = Boolean(body.isGroup || body.message?.isGroup) || /@g\.us$|@broadcast$|@newsletter$|-group$/i.test(chat);
-      if (!fromMe && !notChat && phone && text && typeof onIncomingMessage === 'function') {
-        await onIncomingMessage({
-          phone,
-          name: body.pushName || body.senderName || phone,
-          text: String(text),
-          waId: body.data?.key?.id || body.messageId || body.id || undefined,
-          provider: getActiveWhatsAppProvider(),
+      const { provider, events } = parseWebhookBody(body);
+      res.status(200).json({ ok: true, provider });
+      setImmediate(() => {
+        processWebhookEvents(events, { onIncomingMessage, onOutgoingFromPhone }).catch((err) => {
+          console.error('[whatsapp] erro ao processar webhook:', err?.message || err);
         });
-      }
-      return res.status(200).json({ ok: true });
+      });
     } catch (err) {
       return res.status(500).json({ error: err?.message || 'Erro ao processar webhook do WhatsApp.' });
     }
   });
+}
+
+/**
+ * Converte o corpo do webhook (Meta, WAHA ou genérico Evolution/Z-API/UAZAPI) numa lista de eventos
+ * { direction: 'in' | 'out', phone, name, text, waId, provider }.
+ */
+export function parseWebhookBody(body) {
+  const events = [];
+  // 1) Official Meta Cloud API payload
+  if (Array.isArray(body.entry)) {
+    for (const entry of body.entry) {
+      for (const change of entry.changes || []) {
+        const val = change.value || {};
+        const contacts = val.contacts || [];
+        for (const msg of val.messages || []) {
+          const from = cleanDigits(msg.from);
+          const text = msg.text?.body || msg.button?.text || msg.interactive?.button_reply?.title || '';
+          if (!from || !text) continue;
+          const contactName = contacts.find((c) => cleanDigits(c.wa_id) === from)?.profile?.name || from;
+          events.push({ direction: 'in', phone: from, name: contactName, text, waId: msg.id, provider: 'meta' });
+        }
+      }
+    }
+    return { provider: 'meta', events };
+  }
+
+  // 2) WAHA (qualquer motor: WEBJS, NOWEB, GOWS):
+  //    { event: 'message', session, payload: { id, from: '5566...@c.us', to, fromMe, body } }
+  //    https://waha.devlike.pro/docs/how-to/events/
+  if (typeof body.event === 'string' && body.payload && typeof body.payload === 'object') {
+    const p = body.payload;
+    // Em mensagem nossa o cliente é o destinatário. @lid não traz o número do cliente; grupos e
+    // status não são conversa de atendimento.
+    const jid = String(p.fromMe ? p.to || '' : p.from || '');
+    const direct = jid.endsWith('@c.us') || jid.endsWith('@s.whatsapp.net');
+    if ((body.event === 'message' || body.event === 'message.any') && direct && p.body) {
+      const phone = cleanDigits(jid.split('@')[0]);
+      events.push({
+        direction: p.fromMe ? 'out' : 'in',
+        phone,
+        name: p._data?.notifyName || p._data?.pushName || phone,
+        text: String(p.body),
+        waId: p.id,
+        provider: 'waha',
+      });
+    }
+    return { provider: 'waha', events };
+  }
+
+  // 3) Generic webhook payload (Evolution / Z-API / UAZAPI)
+  const fromMe = Boolean(body.fromMe || body.data?.key?.fromMe || body.message?.fromMe);
+  const remoteJid = body.data?.key?.remoteJid || body.message?.chatid || body.chatId || '';
+  // Em mensagem nossa, "from" é o nosso número: o cliente é o chat.
+  const phone = cleanDigits(fromMe ? remoteJid || body.phone || body.to || '' : body.phone || body.from || remoteJid || '');
+  const text =
+    body.text?.message ||
+    body.message?.conversation ||
+    body.data?.message?.conversation ||
+    body.data?.message?.extendedTextMessage?.text ||
+    body.body ||
+    '';
+  // Grupo, status e canal não são atendimento: responder geraria a IA falando dentro de grupo.
+  const chat = String(remoteJid || body.phone || body.from || '');
+  const notChat = Boolean(body.isGroup || body.message?.isGroup) || /@g\.us$|@broadcast$|@newsletter$|-group$/i.test(chat);
+  if (!notChat && phone && text) {
+    events.push({
+      direction: fromMe ? 'out' : 'in',
+      phone,
+      name: body.pushName || body.senderName || phone,
+      text: String(text),
+      waId: body.data?.key?.id || body.messageId || body.id || undefined,
+      provider: getActiveWhatsAppProvider(),
+    });
+  }
+  return { provider: undefined, events };
+}
+
+async function processWebhookEvents(events, { onIncomingMessage, onOutgoingFromPhone }) {
+  for (const ev of events) {
+    try {
+      if (ev.direction === 'out') {
+        // Resposta do atendente pelo celular (ou eco do que o próprio ZapFlow enviou): entra na conversa
+        // como humana e pausa a IA, sem duplicar o que o ZapFlow já registrou.
+        if (typeof onOutgoingFromPhone === 'function' && !wasSentByZapFlow(ev.waId)) {
+          await onOutgoingFromPhone({ phone: ev.phone, text: ev.text, waId: ev.waId });
+        }
+      } else if (typeof onIncomingMessage === 'function') {
+        await onIncomingMessage({ phone: ev.phone, name: ev.name, text: ev.text, waId: ev.waId, provider: ev.provider });
+      }
+    } catch (err) {
+      console.error('[whatsapp] erro ao processar mensagem do webhook:', err?.message || err);
+    }
+  }
 }

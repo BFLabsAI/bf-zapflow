@@ -7,7 +7,7 @@ import QRCode from 'qrcode';
 import { handleInboundMessage, recordOutgoingFromPhone } from './inbound.mjs';
 import { transcribeAudio } from './transcribe.mjs';
 import { db } from './db.mjs';
-import { createSendQueue, sendHumanized } from './whatsapp-send-queue.mjs';
+import { createSendQueue, sendHumanized, rememberSentId, wasSentByZapFlow } from './whatsapp-send-queue.mjs';
 
 // Conversa @lid sem o número real (senderPn): o contato fica com os dígitos do LID e a resposta
 // tem que ir para o JID @lid, não para "<dígitos>@s.whatsapp.net" (que é outro número ou nenhum).
@@ -85,12 +85,8 @@ export { createSendQueue };
 // Ids das mensagens que o próprio ZapFlow enviou: elas voltam no messages.upsert como fromMe
 // e não podem ser salvas de novo como "enviadas pelo celular". (Depois de reiniciar, o waId
 // gravado na mensagem cobre o mesmo caso.)
-const sentByZapFlow = new Set();
 function rememberSent(result) {
-  const id = result?.key?.id;
-  if (!id) return;
-  sentByZapFlow.add(id);
-  if (sentByZapFlow.size > 1000) sentByZapFlow.delete(sentByZapFlow.values().next().value);
+  rememberSentId(result?.key?.id);
 }
 
 /** Envio cru, sem fila nem atraso: quem chama (dispatcher ou resposta automática) já cuida disso. */
@@ -199,7 +195,7 @@ export async function connectWhatsApp() {
         // Só para quem já é contato do CRM: conversa pessoal do número não vira lead.
         if (m.key.fromMe) {
           const outText = m.message.conversation || m.message.extendedTextMessage?.text || '';
-          if (!outText.trim() || sentByZapFlow.has(m.key.id)) continue;
+          if (!outText.trim() || wasSentByZapFlow(m.key.id)) continue;
           // Em conversa @lid o número do cliente não vem na chave: usa o que já foi visto nas mensagens dele.
           const phone = remoteJid.endsWith('@lid')
             ? db.prepare('SELECT phone FROM wa_jids WHERE jid = ?').get(remoteJid)?.phone

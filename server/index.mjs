@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, localDate, setSetting, uid } from './db.mjs';
-import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation } from './inbound.mjs';
+import { handleInboundMessage, recordOutgoingFromPhone, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation } from './inbound.mjs';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
@@ -370,6 +370,7 @@ app.post('/api/whatsapp/disconnect', async (req, res) => res.json(await disconne
 registerWhatsAppWebhookRoutes(app, {
   onIncomingMessage: ({ phone, name, text, waId }) =>
     handleInboundMessage({ phone, name, text, waId, send: (reply) => sendWhatsAppText(phone, reply) }),
+  onOutgoingFromPhone: recordOutgoingFromPhone,
 });
 
 // --- Resposta automática por regras ---

@@ -66,3 +66,16 @@ export function sendHumanized(key, send, { textLength = 0, presence = 'composing
     return send();
   });
 }
+
+// Ids das mensagens que o próprio ZapFlow enviou: o gateway as devolve como eco ("fromMe") e elas não
+// podem ser salvas de novo como "enviadas pelo celular". (Depois de reiniciar, o wa_id gravado na
+// mensagem cobre o mesmo caso.)
+const sentByZapFlow = new Set();
+export function rememberSentId(id) {
+  if (!id) return;
+  sentByZapFlow.add(String(id));
+  if (sentByZapFlow.size > 1000) sentByZapFlow.delete(sentByZapFlow.values().next().value);
+}
+export function wasSentByZapFlow(id) {
+  return Boolean(id) && sentByZapFlow.has(String(id));
+}
