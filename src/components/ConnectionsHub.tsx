@@ -212,6 +212,22 @@ function formatDateShort(iso: string | null) {
   }
 }
 
+/** Chama conectar/desconectar do WhatsApp e devolve o resultado real (erro de rede vira `error`). */
+async function waAction(url: string, body: Record<string, unknown> | null): Promise<{ status?: string; qrDataUrl?: string | null; error?: string | null }> {
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) return { ...out, error: out.error || `o servidor respondeu ${res.status}` };
+    return out;
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'erro de rede' };
+  }
+}
+
 export function ConnectionsHub({
   subTab,
   onSubTabChange,
@@ -992,22 +1008,26 @@ export function ConnectionsHub({
                       className="btn btn-acao"
                       disabled={!savedCurrent || !isCurrentActive}
                       onClick={async () => {
-                        await fetch('/api/whatsapp/connect', { method: 'POST' });
+                        onToast('Conectando ao WhatsApp…');
+                        const out = await waAction('/api/whatsapp/connect', null);
                         await refreshBootstrap();
                         await loadConnections();
-                        onToast('Gerando QR Code do WhatsApp…');
+                        if (out.error) onToast(`Não conectou: ${out.error}`);
+                        else if (out.status === 'connected') onToast('Já está conectado e vinculado. Para usar outro aparelho, clique em Desvincular aparelho e depois gere o QR.');
+                        else if (out.qrDataUrl) onToast('QR Code gerado: escaneie em Aparelhos conectados.');
+                        else onToast('Conectando… se o QR não aparecer em alguns segundos, clique de novo.');
                       }}
                     >
-                      <QrCode size={15} /> Gerar QR Code
+                      <QrCode size={15} /> Conectar / gerar QR
                     </button>
                     <button
                       type="button"
                       className="btn"
                       onClick={async () => {
-                        await fetch('/api/whatsapp/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wipe: false }) });
+                        const out = await waAction('/api/whatsapp/disconnect', { wipe: false });
                         await refreshBootstrap();
                         await loadConnections();
-                        onToast('WhatsApp desconectado (o aparelho continua vinculado)');
+                        onToast(out.error ? `Não desconectou: ${out.error}` : 'WhatsApp desconectado (o aparelho continua vinculado)');
                       }}
                     >
                       Desconectar
@@ -1017,10 +1037,11 @@ export function ConnectionsHub({
                       className="btn btn-perigo"
                       onClick={async () => {
                         if (!window.confirm('Desvincular o aparelho? O WhatsApp sai dos aparelhos conectados e será preciso ler um novo QR Code para voltar.')) return;
-                        await fetch('/api/whatsapp/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wipe: true }) });
+                        onToast('Desvinculando…');
+                        const out = await waAction('/api/whatsapp/disconnect', { wipe: true });
                         await refreshBootstrap();
                         await loadConnections();
-                        onToast('Aparelho desvinculado');
+                        onToast(out.error ? `Não desvinculou: ${out.error}` : 'Aparelho desvinculado. Clique em Conectar / gerar QR para ler um novo QR Code.');
                       }}
                     >
                       Desvincular aparelho

@@ -131,25 +131,52 @@ export function createWuzapiProvider(cfg) {
 
     /** Inicia a sessão (idempotente) e, se `webhookUrl` vier, registra webhook e segredo HMAC. */
     async connect({ webhookUrl, hmacSecret, events } = {}) {
+      let error = null;
       try {
         if (webhookUrl) await client.setWebhook(webhookUrl, events);
         if (hmacSecret) await client.setHmac(hmacSecret);
         await client.connect(events ? { subscribe: events } : {});
         lastError = null;
       } catch (err) {
-        lastError = err.message;
+        lastError = error = err.message;
       }
-      return this.getStatus();
+      // O QR só aparece alguns instantes depois do connect: espera um pouco por ele (ou pela conexão).
+      let st = await this.getStatus();
+      for (let i = 0; !error && st.status === 'connecting' && i < 6; i++) {
+        await sleep(700);
+        st = await this.getStatus();
+      }
+      return { ...st, ok: !error, error };
     },
 
     /** logout=true desvincula o aparelho (exige novo QR); false só derruba a conexão. */
     async disconnect({ logout = false } = {}) {
+      let error = null;
       try {
-        await (logout ? client.logout() : client.disconnect());
+        if (logout) {
+          // O gateway só desvincula com a sessão ligada: se estiver desconectada, liga antes (sem QR, o aparelho segue vinculado).
+          let s = await client.status().catch(() => ({}));
+          if (!s.connected) {
+            await client.connect({}).catch(() => {});
+            for (let i = 0; i < 10 && !s.connected; i++) {
+              await sleep(700);
+              s = await client.status().catch(() => ({}));
+            }
+          }
+          if (s.connected && !s.loggedIn) {
+            // Ainda não pareado (esperando QR): não há aparelho para desvincular, só desliga.
+            await client.disconnect().catch(() => {});
+          } else {
+            await client.logout();
+          }
+        } else {
+          await client.disconnect();
+        }
+        lastError = null;
       } catch (err) {
-        lastError = err.message;
+        lastError = error = err.message;
       }
-      return this.getStatus();
+      return { ...(await this.getStatus()), ok: !error, error };
     },
   };
 }
