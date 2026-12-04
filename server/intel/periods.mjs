@@ -22,7 +22,7 @@ export function resolveComparePeriods(question, now = new Date()) {
     const count=Math.round((after-anchor)/86400000);
     return {label:'Comparação em torno de '+date[0],current:range(anchor,after,count+' dias a partir de '+date[0]),previous:range(dayOffset(anchor,-count),anchor,count+' dias anteriores à data informada')};
   }
-  if (/\bhoje\b/.test(q) && /\bontem\b/.test(q)) {
+  if (/\bhoje\b/.test(q)) { // "hoje" sozinho também compara com ontem
     start = dayOffset(now, 0);
     previousStart = dayOffset(now, -1);
     currentLabel = 'hoje'; previousLabel = 'ontem';
