@@ -1,0 +1,25 @@
+[projeto]
+nome = "bf-zapflow"
+stack = "Node 22 (node:sqlite), Express 5, React 19, Vite 6, TypeScript"
+
+[suite.backend]
+dir = "."
+afetados = "node {alvos}"
+completa = "npm test"
+arquivos_teste = "scripts/test-*.mjs"
+codigo = ["server/*.mjs", "server/providers/*/*.mjs"]
+mapa = "scripts/test-*{modulo}*.mjs"
+orcamento_afetados_s = 60
+orcamento_completa_s = 300
+
+[lint]
+comando = "npm run typecheck"
+
+[build]
+comando = "npm run build"
+
+[risco]
+caminhos = ["server/db.mjs", "server/auth-security.mjs", "server/whatsapp-dispatcher.mjs", "server/inbound.mjs", "server/providers/*", "server/net-guard.mjs", "server/pix.mjs"]
+
+[servicos]
+whatsapp = "transporte unico previsto: WuzAPI propria (bf-wuzapi) na rede docker interna; ver docs/arquitetura/whatsapp-wuzapi.md"
