@@ -58,7 +58,7 @@ Estes termos podem ser atualizados junto com o projeto. A versão em vigor é a 
 
 ## 10. Contato
 
-Dúvidas: [@mongarde_ no X](https://x.com/mongarde_) ou no [grupo do WhatsApp](https://chat.whatsapp.com/Ls9XNiIPoM0LmLYgsHRfPV).
+Dúvidas: [@mongarde no X](https://x.com/mongarde) ou no [grupo do WhatsApp](https://chat.whatsapp.com/Ls9XNiIPoM0LmLYgsHRfPV).
 
 ---
 

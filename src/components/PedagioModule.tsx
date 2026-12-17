@@ -11,7 +11,7 @@ const PARAGRAFOS = [
 ];
 
 const LINKS = [
-  { id: 'x', rotulo: 'Me seguir no X', detalhe: '@mongarde_', link: 'https://x.com/mongarde_' },
+  { id: 'x', rotulo: 'Me seguir no X', detalhe: '@mongarde', link: 'https://x.com/mongarde' },
   { id: 'site', rotulo: 'Visitar o site', detalhe: 'deidegraca.com.br', link: 'https://deidegraca.com.br' },
 ];
 
