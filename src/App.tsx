@@ -2787,8 +2787,6 @@ export default function App() {
                                 ? 'Processando mídia...'
                                 : sendMode === 'nota'
                                   ? 'Nota interna: só a equipe vê, o cliente não recebe'
-                                  : sendMode === 'simulate_client'
-                                  ? 'Teste: escreva como se fosse o cliente (não vai para o WhatsApp)'
                                   : 'Escreva no WhatsApp, envie foto ou grave sua voz...'
                             }
                             value={composerText}
@@ -2842,13 +2840,6 @@ export default function App() {
 
                       <div className="composer-meta">
                         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                          <button
-                            type="button"
-                            className={`composer-mode-pill ${sendMode === 'simulate_client' ? 'on' : ''}`}
-                            onClick={() => setSendMode('simulate_client')}
-                          >
-                            Simular cliente
-                          </button>
                           <button
                             type="button"
                             className={`composer-mode-pill ${sendMode === 'human' ? 'on' : ''}`}
