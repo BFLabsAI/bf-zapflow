@@ -4,8 +4,8 @@
 // número padrão da unidade.
 import { unidadeAtualId } from './db.mjs';
 import { baixarMidiaRecebida, mensagemDaMidia } from './midia-recebida.mjs';
+import { conectarNumero, desconectarNumero } from './wa-wuzapi.mjs';
 import {
-  criarNumero,
   enviarAudio,
   enviarTexto,
   formatarNumero,
@@ -51,10 +51,14 @@ export async function resumeSavedSession() {
   return getWhatsAppStatus();
 }
 
-/** Botão "Conectar" antigo: conecta o número padrão por QR (cria um, se a unidade ainda não tem). */
+/** Botão "Gerar QR Code" do onboarding: conecta o número padrão por QR (WuzAPI ou Baileys). */
 export async function connectWhatsApp() {
-  let n = numeroPadrao();
-  if (!n) n = criarNumero({ nome: 'WhatsApp', cor: '#16a34a', provedor: 'baileys' }).numero;
+  const n = numeroPadrao();
+  if (!n) return { ...desconectado('Cadastre o número em Conexões → WhatsApp (WuzAPI) para gerar o QR Code.') };
+  if (n.provedor === 'wuzapi') {
+    const r = await conectarNumero(n);
+    return { ...getWhatsAppStatus(), ...(r.ok === false ? { lastError: r.error } : {}) };
+  }
   if (n.provedor !== 'baileys') return { ...getWhatsAppStatus(), lastError: `O número padrão "${n.nome}" não usa QR. Gerencie em Conexões → WhatsApp.` };
   iniciarNumero(unidadeAtualId(), n.id);
   return getWhatsAppStatus();
@@ -62,6 +66,7 @@ export async function connectWhatsApp() {
 
 export async function disconnectWhatsApp(wipeSession = false) {
   const n = numeroPadrao();
+  if (n?.provedor === 'wuzapi') await desconectarNumero(n, { logout: wipeSession });
   if (n?.provedor === 'baileys') await pararNumero(unidadeAtualId(), n.id, { apagarSessao: wipeSession });
   return getWhatsAppStatus();
 }

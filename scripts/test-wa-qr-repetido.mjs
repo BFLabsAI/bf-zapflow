@@ -14,12 +14,16 @@ const { api, stop } = await startTestServer({ env: { ZAPFLOW_WA_WORKER: FALSO, Z
 const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
 
 try {
+  // Número por QR local (Baileys: escondido da tela, mas o código segue valendo); o botão antigo conecta o padrão.
+  const criado = await api('/api/whatsapp/numeros', { method: 'POST', body: { nome: 'QR', cor: '#16a34a', provedor: 'baileys' } });
+  assert.equal(criado.status, 200, criado.text);
+
   // Cinco cliques ao mesmo tempo, logo de cara.
   const respostas = await Promise.all(Array.from({ length: 5 }, () => api('/api/whatsapp/connect', { method: 'POST' })));
   for (const r of respostas) assert.equal(r.status, 200, r.text);
 
   const numeros = (await api('/api/whatsapp/numeros')).json.numeros;
-  assert.equal(numeros.length, 1, 'os cliques criaram um número só');
+  assert.equal(numeros.length, 1, 'os cliques não criaram número nenhum além do cadastrado');
   const id = numeros[0].id;
   const estado = async () => (await api(`/api/_teste/wa/${id}`, { method: 'POST', body: { tipo: 'teste_envios' } })).json;
 

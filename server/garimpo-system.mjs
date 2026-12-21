@@ -75,6 +75,21 @@ export const CONNECTION_GROUPS = [
     multiplo: true,
     provedores: [
       {
+        id: 'wuzapi',
+        nome: 'WhatsApp por QR Code (WuzAPI)',
+        resumo: 'Conecta lendo o QR Code com o celular, pela WuzAPI da BF Labs (container na mesma rede do ZapFlow). O pareamento é feito aqui mesmo, sem abrir o painel da WuzAPI. Não é oficial: use um número com proxy próprio.',
+        recomendado: true,
+        naoOficial: true,
+        riscoBan: true,
+        badge: 'Não oficial · Risco de ban',
+        campos: [
+          { id: 'baseUrl', rotulo: 'URL da WuzAPI', tipo: 'url', opcional: true, exemplo: 'http://wuzapi:8080', dica: 'Padrão: http://wuzapi:8080 (rede interna do Docker).' },
+          { id: 'token', rotulo: 'Token da instância', secreto: true },
+          { id: 'hmacSecret', rotulo: 'Segredo HMAC do webhook', secreto: true, opcional: true, dica: 'Pelo menos 32 caracteres. A WuzAPI assina cada evento com ele. Em branco: o ZapFlow gera um.' },
+          { id: 'webhookBaseUrl', rotulo: 'URL do ZapFlow vista pela WuzAPI', opcional: true, exemplo: 'http://zapflow:4180', dica: 'Endereço que a WuzAPI usa para chegar neste ZapFlow. Padrão: http://zapflow:4180 (rede interna).' },
+        ],
+      },
+      {
         id: 'meta',
         nome: 'API Oficial da Meta (Cloud API)',
         resumo: 'Conexão oficial do WhatsApp Business (Meta), com templates e webhook assinado.',
@@ -96,6 +111,7 @@ export const CONNECTION_GROUPS = [
         nome: 'Baileys (QR Code local)',
         resumo: 'Conecta lendo o QR code com o celular, direto no servidor do ZapFlow. Sem mensalidade.',
         nativo: true,
+        oculto: true, // não é oferecido na tela: o QR é pela WuzAPI. O código segue aqui para facilitar as atualizações do ZapFlow.
         campos: [],
       },
       {
@@ -731,7 +747,7 @@ function buildConnectionsSummary(deps, req) {
 
     // Sync native ZapFlow configs so existing setups appear connected immediately
     if (g.id === 'whatsapp') {
-      if (!ativo && waStatus?.status === 'connected') ativo = 'baileys';
+      if (!ativo && waStatus?.status === 'connected') ativo = 'wuzapi';
       if (waStatus?.status === 'connected') {
         provedores.baileys = { status: { preenchido: true, mostra: waStatus.connectedUser?.name || 'Conectado' } };
       }
@@ -789,7 +805,9 @@ function buildConnectionsSummary(deps, req) {
     zapi: [`${base}/api/webhooks/zapi`],
   };
 
-  return { groups: CONNECTION_GROUPS, resumo, webhooks, base };
+  // O que a tela não oferece (Baileys) não vai na lista.
+  const groups = CONNECTION_GROUPS.map((g) => ({ ...g, provedores: g.provedores.filter((p) => !p.oculto) }));
+  return { groups, resumo, webhooks, base };
 }
 
 function syncToNativeConfig(groupId, providerId, plainValues) {

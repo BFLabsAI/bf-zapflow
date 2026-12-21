@@ -138,6 +138,13 @@ try {
   assert.equal((await numero(U1, comercial.id)).padrao, false);
   assert.equal((await api(`/api/whatsapp/numeros/${comercial.id}`, { method: 'DELETE', headers: na(U1) })).status, 200);
   assert.equal((await api(`/api/contacts/${carla.id}/messages`, { headers: na(U1) })).json.length > 0, true, 'remover o número não apaga o histórico');
+  // O botão antigo conecta o número padrão por QR. Não cria mais um número sozinho (o QR agora é pela WuzAPI,
+  // que precisa do token da instância): sem número, ele só avisa onde cadastrar.
+  const semNumero = await api('/api/whatsapp/connect', { method: 'POST' });
+  assert.equal(semNumero.status, 200, semNumero.text);
+  assert.match(semNumero.json.lastError, /Conexões → WhatsApp/);
+  assert.equal((await numeros(principal)).length, 0, 'não criou número sozinho');
+  await criar(principal, { nome: 'Principal', cor: '#16a34a', provedor: 'baileys' });
   const antigo = await api('/api/whatsapp/connect', { method: 'POST' });
   assert.equal(antigo.status, 200, antigo.text);
   await esperar(async () => (await numeros(principal)).some((n) => n.provedor === 'baileys' && n.status === 'connected'), 'botão antigo conecta um número na principal');

@@ -1,8 +1,9 @@
 // Números de WhatsApp de cada unidade.
 //
 // Cada unidade cadastra quantos números quiser. Cada número escolhe o próprio
-// jeito de conectar (API oficial da Meta, QR/Baileys, WAHA, Evolution, Z-API,
-// UAZAPI), o nome, a cor, se responde sozinho e se assina as mensagens.
+// jeito de conectar (WuzAPI por QR, API oficial da Meta, WAHA, Evolution, Z-API,
+// UAZAPI; o QR local por Baileys existe no código mas não é oferecido), o nome,
+// a cor, se responde sozinho e se assina as mensagens.
 //
 // Blindagem:
 // - Números por QR rodam cada um no próprio processo (wa-worker.mjs), com a
@@ -24,6 +25,7 @@ import { handleInboundMessage, recordOutgoingFromPhone } from './inbound.mjs';
 import { mensagemDaMidia } from './midia-recebida.mjs';
 import { transcribeAudio } from './transcribe.mjs';
 import { contatoPorTelefone } from './telefone.mjs';
+import { desconectarNumero, enviarAudioWuzapi, enviarTextoWuzapi, esquecerNumero, estadoEmCache, retomarNumero } from './wa-wuzapi.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -73,9 +75,22 @@ export function jidForPhone(phone) {
 }
 
 // ─── Provedores e configuração ──────────────────────────────────────────────
-export const PROVEDORES = CONNECTION_GROUPS.find((g) => g.id === 'whatsapp').provedores.map((p) => ({ id: p.id, nome: p.nome, oficial: Boolean(p.oficial), qr: p.id === 'baileys', campos: p.campos || [], ondePegar: p.ondePegar || null }));
+// qr: o número conecta lendo um QR com o celular (processo próprio no Baileys, gateway na WuzAPI).
+// oculto: existe no código, mas a tela não oferece (o dono decidiu não usar o Baileys).
+export const PROVEDORES = CONNECTION_GROUPS.find((g) => g.id === 'whatsapp').provedores.map((p) => ({
+  id: p.id,
+  nome: p.nome,
+  resumo: p.resumo || '',
+  oficial: Boolean(p.oficial),
+  recomendado: Boolean(p.recomendado),
+  oculto: Boolean(p.oculto),
+  qr: p.id === 'baileys' || p.id === 'wuzapi',
+  campos: p.campos || [],
+  ondePegar: p.ondePegar || null,
+}));
 const provedor = (id) => PROVEDORES.find((p) => p.id === id);
-const OBRIGATORIOS = { meta: ['phoneNumberId', 'token'], evolution: ['url', 'apiKey', 'instancia'], zapi: ['instancia', 'token'], uazapi: ['url', 'token'], waha: ['url'], baileys: [] };
+// WuzAPI: só o token da instância é obrigatório (URL e endereço do ZapFlow têm padrão; o segredo HMAC nasce sozinho).
+const OBRIGATORIOS = { meta: ['phoneNumberId', 'token'], evolution: ['url', 'apiKey', 'instancia'], zapi: ['instancia', 'token'], uazapi: ['url', 'token'], waha: ['url'], baileys: [], wuzapi: ['token'] };
 
 /** Junta o que veio da tela com o que já estava salvo. Segredo vazio = mantém o atual. Segredos ficam cifrados. */
 function montarConfig(prov, entrada = {}, atualCru = {}) {
@@ -113,7 +128,16 @@ export function configAberta(n) {
   return out;
 }
 
-function configurado(n) {
+/** Grava um segredo do número já cifrado (ex.: o HMAC que a WuzAPI exige e que o sistema gera). */
+export function gravarSegredoDoNumero(id, campo, valor) {
+  const n = lerNumero(id);
+  if (!n) return;
+  const cru = configCrua(n);
+  cru[campo] = encryptSecret(String(valor));
+  db.prepare('UPDATE wa_numeros SET config_json = ?, atualizado_em = ? WHERE id = ?').run(JSON.stringify(cru), agora(), id);
+}
+
+export function configurado(n) {
   const cfg = configAberta(n);
   return (OBRIGATORIOS[n.provedor] || []).every((k) => cfg[k]);
 }
@@ -155,7 +179,9 @@ export function formatarNumero(n, { comToken = false } = {}) {
   }
   const est = processos.get(chave(unidadeAtualId(), n.id));
   const viaQr = n.provedor === 'baileys';
-  const status = viaQr ? est?.status || 'disconnected' : configurado(n) ? 'connected' : 'disconnected';
+  const viaWuzapi = n.provedor === 'wuzapi';
+  const wz = viaWuzapi ? estadoEmCache(n) : null;
+  const status = viaQr ? est?.status || 'disconnected' : viaWuzapi ? (configurado(n) ? wz.status : 'disconnected') : configurado(n) ? 'connected' : 'disconnected';
   return {
     id: n.id,
     nome: n.nome,
@@ -171,14 +197,16 @@ export function formatarNumero(n, { comToken = false } = {}) {
     config,
     segredos,
     status,
-    qrDataUrl: viaQr ? est?.qrDataUrl || null : null,
-    usuario: viaQr ? est?.usuario || null : null,
-    erro: viaQr ? est?.erro || null : configurado(n) ? null : 'Preencha os dados de acesso.',
-    sessaoSalva: viaQr ? temSessao(unidadeAtualId(), n.id) : false,
+    qrDataUrl: viaQr ? est?.qrDataUrl || null : viaWuzapi ? wz.qrDataUrl || null : null,
+    usuario: viaQr ? est?.usuario || null : viaWuzapi ? wz.connectedUser || null : null,
+    erro: viaQr ? est?.erro || null : viaWuzapi ? (configurado(n) ? wz.lastError || null : 'Preencha os dados de acesso.') : configurado(n) ? null : 'Preencha os dados de acesso.',
+    // WuzAPI: o aparelho já foi pareado se a conta conectada já deu o telefone.
+    sessaoSalva: viaQr ? temSessao(unidadeAtualId(), n.id) : viaWuzapi ? Boolean(n.telefone) : false,
     // O token do webhook prova que a mensagem veio do provedor: com ele, qualquer um injeta
     // mensagem "de cliente". Só quem tem acesso total (ou o dono) vê.
-    webhook: viaQr || !comToken ? null : comUnidade(`/api/whatsapp/webhook?n=${encodeURIComponent(n.id)}&token=${encodeURIComponent(n.webhook_token)}`),
-    webhookOculto: !viaQr && !comToken,
+    // QR (Baileys) não tem webhook; na WuzAPI o endereço é registrado sozinho pelo ZapFlow.
+    webhook: viaQr || viaWuzapi || !comToken ? null : comUnidade(`/api/whatsapp/webhook?n=${encodeURIComponent(n.id)}&token=${encodeURIComponent(n.webhook_token)}`),
+    webhookOculto: !viaQr && !viaWuzapi && !comToken,
     criadoEm: n.criado_em,
   };
 }
@@ -191,6 +219,8 @@ function validar(entrada, atual = null) {
   if (!cor) return { erro: 'Cor inválida.' };
   const prov = entrada.provedor !== undefined ? String(entrada.provedor) : atual?.provedor;
   if (!provedor(prov)) return { erro: 'Escolha como este número se conecta.' };
+  const hmac = typeof entrada.config?.hmacSecret === 'string' ? entrada.config.hmacSecret.trim() : '';
+  if (prov === 'wuzapi' && hmac && hmac.length < 32) return { erro: 'O segredo HMAC da WuzAPI precisa ter pelo menos 32 caracteres (ou deixe em branco para o ZapFlow gerar).' };
   return { nome, cor, prov };
 }
 
@@ -259,6 +289,9 @@ export async function removerNumero(id) {
   const n = lerNumero(id);
   if (!n) return { erro: 'Número não encontrado.', status: 404 };
   await pararNumero(unidadeAtualId(), id, { apagarSessao: true });
+  // WuzAPI: só derruba a conexão (o aparelho continua pareado na instância; desvincular é escolha à parte).
+  if (n.provedor === 'wuzapi') await desconectarNumero(n).catch(() => {});
+  esquecerNumero(unidadeAtualId(), id);
   db.prepare('UPDATE contacts SET wa_numero_id = NULL WHERE wa_numero_id = ?').run(id);
   db.prepare('DELETE FROM wa_numeros WHERE id = ?').run(id);
   if (n.padrao) {
@@ -460,7 +493,10 @@ export async function pararUnidade(unidadeId) {
 /** Ao subir o servidor: reconecta os números por QR que têm sessão salva. */
 export function retomarNumerosDaUnidade(unidadeId) {
   return naUnidade(unidadeId, () => {
-    for (const n of listarNumeros()) if (n.provedor === 'baileys' && temSessao(unidadeId, n.id)) iniciarNumero(unidadeId, n.id);
+    for (const n of listarNumeros()) {
+      if (n.provedor === 'baileys' && temSessao(unidadeId, n.id)) iniciarNumero(unidadeId, n.id);
+      if (n.provedor === 'wuzapi' && configurado(n)) retomarNumero(n);
+    }
   });
 }
 
@@ -522,6 +558,7 @@ export async function enviarPorApi(prov, cfg, phone, text) {
 /** Manda texto por um número. Nunca lança: devolve { sent, reason }. */
 export async function enviarTexto(numero, phone, text, { typing = true, jid = null } = {}) {
   if (!numero) return { sent: false, reason: 'Nenhum número de WhatsApp cadastrado nesta unidade.' };
+  if (numero.provedor === 'wuzapi') return enviarTextoWuzapi(numero, phone, text, { typing, jid });
   if (numero.provedor !== 'baileys') return { ...(await enviarPorApi(numero.provedor, configAberta(numero), phone, text)), numeroId: numero.id };
   const est = processos.get(chave(unidadeAtualId(), numero.id));
   if (!est?.proc || est.status !== 'connected') return { sent: false, provider: 'baileys', numeroId: numero.id, reason: `O número "${numero.nome}" não está conectado (mensagem salva na conversa).` };
@@ -529,9 +566,10 @@ export async function enviarTexto(numero, phone, text, { typing = true, jid = nu
   return r.ok ? { sent: true, provider: 'baileys', numeroId: numero.id, waId: r.waId || null } : { sent: false, provider: 'baileys', numeroId: numero.id, reason: r.erro };
 }
 
-/** Áudio (mensagem de voz). Só os números por QR mandam áudio por enquanto. */
+/** Áudio (mensagem de voz). Só os números por QR (WuzAPI e Baileys) mandam áudio por enquanto. */
 export async function enviarAudio(numero, phone, filePath) {
   if (!numero) return { sent: false, reason: 'Nenhum número de WhatsApp cadastrado nesta unidade.' };
+  if (numero.provedor === 'wuzapi') return enviarAudioWuzapi(numero, phone, filePath);
   if (numero.provedor !== 'baileys') return { sent: false, numeroId: numero.id, reason: `Áudio ainda não sai por ${provedor(numero.provedor)?.nome || numero.provedor} (salvo na conversa).` };
   const est = processos.get(chave(unidadeAtualId(), numero.id));
   if (!est?.proc || est.status !== 'connected') return { sent: false, numeroId: numero.id, reason: `O número "${numero.nome}" não está conectado (áudio salvo na conversa).` };
@@ -572,6 +610,24 @@ export function numeroMetaPorVerifyToken(token) {
 // Unidade que já usava o WhatsApp (um provedor só, em Conexões) ganha o
 // primeiro número com a mesma configuração, o mesmo token de webhook e, no
 // caso do QR da unidade principal, uma cópia da sessão salva.
+//
+// WuzAPI: o número nasce com a mesma instância (URL, token da instância e segredo HMAC) e com o token
+// de webhook que a WuzAPI já tem cadastrado na URL antiga (/api/whatsapp/webhook/wuzapi?token=...),
+// então a sessão já pareada continua valendo (sem novo QR) e a URL antiga segue aceita até o webhook
+// ser registrado de novo (na subida do servidor). Quem usava a WuzAPI antes dos números tinha
+// `whatsapp_jids` (JID de resposta e LID de cada contato): vira `wa_jids`/`wa_lids`.
+const CAMPOS_WUZAPI = ['baseUrl', 'token', 'hmacSecret', 'webhookBaseUrl'];
+
+function migrarJidsDaWuzapi() {
+  const velha = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'whatsapp_jids'").get();
+  if (!velha) return;
+  db.exec('CREATE TABLE IF NOT EXISTS wa_lids (lid TEXT PRIMARY KEY, phone TEXT NOT NULL, updated_at TEXT NOT NULL)');
+  // O JID de resposta de cada contato (o real, com ou sem o 9º dígito; ou o @lid de quem não mostra o número).
+  db.exec("INSERT OR IGNORE INTO wa_jids (phone, jid, updated_at) SELECT phone, jid, updated_at FROM whatsapp_jids");
+  // Quem é o dono de cada LID (para a resposta digitada no celular numa conversa @lid).
+  db.exec("INSERT OR IGNORE INTO wa_lids (lid, phone, updated_at) SELECT lid, phone, updated_at FROM whatsapp_jids WHERE lid IS NOT NULL AND lid <> ''");
+}
+
 aoAbrirUnidade(() => {
   if (db.prepare('SELECT 1 FROM wa_numeros LIMIT 1').get()) return;
   const store = getSetting('garimpo_connections', {}) || {};
@@ -584,11 +640,23 @@ aoAbrirUnidade(() => {
   if (ativo === 'baileys' && !temQr) return;
   const id = uid('wan');
   const t = agora();
-  const token = String(getSetting('webhook_token', '') || '') || 'zwn_' + crypto.randomBytes(20).toString('hex');
+  let token = String(getSetting('webhook_token', '') || '') || 'zwn_' + crypto.randomBytes(20).toString('hex');
+  let config = ativo === 'baileys' ? {} : salvos[ativo];
+  if (ativo === 'wuzapi') {
+    // Só os campos de hoje (os segredos já estão cifrados do mesmo jeito: encryptSecret/decryptSecret).
+    config = Object.fromEntries(CAMPOS_WUZAPI.filter((k) => salvos.wuzapi[k] !== undefined && salvos.wuzapi[k] !== '').map((k) => [k, salvos.wuzapi[k]]));
+    token = decryptSecret(salvos.wuzapi.webhookToken) || token;
+  }
   db.prepare(
     `INSERT INTO wa_numeros (id, nome, cor, provedor, config_json, padrao, resposta_automatica, assinar, webhook_token, ativo, criado_em, atualizado_em)
      VALUES (?, 'WhatsApp principal', '#16a34a', ?, ?, 1, 1, 0, ?, 1, ?, ?)`
-  ).run(id, ativo, JSON.stringify(ativo === 'baileys' ? {} : salvos[ativo]), token, t, t);
+  ).run(id, ativo, JSON.stringify(config), token, t, t);
   if (ativo === 'baileys') fs.cpSync(SESSAO_ANTIGA, pastaDaSessao(unidadeId, id), { recursive: true });
+  if (ativo === 'wuzapi') {
+    // As conversas que já existiam são deste número (a única conexão que a unidade tinha).
+    const ligados = db.prepare('UPDATE contacts SET wa_numero_id = ? WHERE wa_numero_id IS NULL').run(id).changes;
+    migrarJidsDaWuzapi();
+    console.log(`[whatsapp] ${ligados} conversa(s) ligada(s) ao número "WhatsApp principal".`);
+  }
   console.log(`[whatsapp] configuração antiga virou o número "WhatsApp principal" (${ativo}).`);
 });

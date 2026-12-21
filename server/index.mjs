@@ -35,6 +35,7 @@ import { NICHE_PACKS, queryDataJudProcess, auditLeadWebsite, runNutriAssessment 
 import { connectWhatsApp, disconnectWhatsApp, sendWhatsAppAudio } from './baileys.mjs';
 import { numeroDoTelefone, pastaDeMidia, retomarNumerosDaUnidade } from './wa-numeros.mjs';
 import { registerNumerosRoutes } from './wa-numeros-routes.mjs';
+import { WUZAPI_WEBHOOK_PATH } from './wa-wuzapi.mjs';
 import { registerMapaRoutes } from './mapa.mjs';
 import { registerOperacaoRoutes } from './operacao.mjs';
 import { registerChatInternoRoutes } from './chat-interno.mjs';
@@ -138,6 +139,9 @@ const captureTrackingBody = (req, _res, buffer) => {
   if (req.path === '/t/collect') req.trackingRawBody = buffer;
   if (req.path === '/api/whatsapp/webhook') req.rawBody = buffer; // assinatura da Meta é sobre os bytes crus
 };
+// Webhook da WuzAPI traz mídia em base64 (até 25 MB de arquivo = ~34 MB de JSON): limite próprio, e o corpo cru
+// guardado para conferir o HMAC. Vem antes do parser global (que deixa passar corpo já lido).
+app.use(WUZAPI_WEBHOOK_PATH, manterUnidade(express.json({ limit: '40mb', verify: (req, _res, buffer) => { req.rawBody = buffer; } })));
 app.use(manterUnidade(express.json({ limit: '10mb', verify: captureTrackingBody })));
 registerAuthRoutes(app);
 app.use(requireAuthMiddleware);
