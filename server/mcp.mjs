@@ -2,11 +2,11 @@ import crypto from 'node:crypto';
 import { db, getSetting, uid } from './db.mjs';
 import { generateProposalForContact } from './ai.mjs';
 import { queryDataJudProcess, auditLeadWebsite } from './packs.mjs';
-import { attachWaId } from './inbound.mjs';
-import { sendWhatsAppTextUnified as sendWhatsAppText, withLegacyAlias } from './whatsapp-dispatcher.mjs';
+import { sendWhatsAppText } from './baileys.mjs';
 import { moveKanbanCard } from './kanban.mjs';
 import { createMeeting, getAvailability } from './google-calendar.mjs';
 import { checkProductAvailability, listCatalogProducts } from './catalog-v3.mjs';
+import { executarFerramentaV2, FERRAMENTAS_V2 } from './mcp-v2.mjs';
 
 export const MCP_TOOLS = [
   {
@@ -21,7 +21,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'send_whatsapp_message',
-    description: 'Envia uma mensagem no WhatsApp (pelo provedor de WhatsApp ativo) e registra na Inbox.',
+    description: 'Envia uma mensagem no WhatsApp (via Baileys se conectado) e registra na Inbox.',
     inputSchema: {
       type: 'object',
       properties: { contact_id: { type: 'string' }, text: { type: 'string' } },
@@ -89,6 +89,7 @@ export const MCP_TOOLS = [
     description: 'Faz auditoria técnica rápida do site de um lead para abordagem comercial.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
   },
+  ...FERRAMENTAS_V2,
 ];
 
 export async function handleMcpRequest(req, res) {
@@ -143,13 +144,11 @@ export async function handleMcpRequest(req, res) {
         if (!contact) throw new Error('Contato não encontrado');
         const wa = await sendWhatsAppText(contact.phone, args.text);
         const now = new Date().toISOString();
-        const mcpMsgId = uid('msg');
         db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-          mcpMsgId, contact.id, 'ai', 'Bot Externo (MCP)', args.text, JSON.stringify(wa), now
+          uid('msg'), contact.id, 'ai', 'Bot Externo (MCP)', args.text, JSON.stringify(wa), now
         );
-        attachWaId(mcpMsgId, wa);
         db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-        result = { ok: true, ...withLegacyAlias(wa) };
+        result = { ok: true, ...wa };
       } else if (toolName === 'move_pipeline_stage') {
         result = moveKanbanCard({
           board: 'commercial',
@@ -186,6 +185,8 @@ export async function handleMcpRequest(req, res) {
         result = await queryDataJudProcess(args.cnj_number);
       } else if (toolName === 'audit_lead_website') {
         result = await auditLeadWebsite(args.url);
+      } else if (FERRAMENTAS_V2.some((f) => f.name === toolName)) {
+        result = await executarFerramentaV2(toolName, args);
       } else {
         throw new Error(`Ferramenta MCP desconhecida: ${toolName}`);
       }

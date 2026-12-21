@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { db, getSetting, setSetting, uid } from './db.mjs';
+import { db, getSetting, setSetting, uid, comUnidade, inicioDoDiaLocal } from './db.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -31,16 +31,16 @@ function getMasterKey() {
   return key;
 }
 
-function encryptSecret(plain) {
+export function encryptSecret(plain) {
   const key = getMasterKey();
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
   const enc = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return `enc:v1:${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
 }
 
-function decryptSecret(value) {
+export function decryptSecret(value) {
   if (!value || typeof value !== 'string') return '';
   if (!value.startsWith('enc:v1:')) return value;
   const parts = value.split(':');
@@ -50,7 +50,9 @@ function decryptSecret(value) {
     const iv = Buffer.from(parts[2], 'base64');
     const tag = Buffer.from(parts[3], 'base64');
     const enc = Buffer.from(parts[4], 'base64');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    // Tag de 16 bytes fixa: sem isso dá para forjar o texto com uma tag curta.
+    if (iv.length !== 12 || tag.length !== 16) return '';
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
   } catch {
@@ -73,12 +75,27 @@ export const CONNECTION_GROUPS = [
     multiplo: true,
     provedores: [
       {
+        id: 'wuzapi',
+        nome: 'WhatsApp por QR Code (WuzAPI)',
+        resumo: 'Conecta lendo o QR Code com o celular, pela WuzAPI da BF Labs (container na mesma rede do ZapFlow). O pareamento é feito aqui mesmo, sem abrir o painel da WuzAPI. Não é oficial: use um número com proxy próprio.',
+        recomendado: true,
+        naoOficial: true,
+        riscoBan: true,
+        badge: 'Não oficial · Risco de ban',
+        campos: [
+          { id: 'baseUrl', rotulo: 'URL da WuzAPI', tipo: 'url', opcional: true, exemplo: 'http://wuzapi:8080', dica: 'Padrão: http://wuzapi:8080 (rede interna do Docker).' },
+          { id: 'token', rotulo: 'Token da instância', secreto: true },
+          { id: 'hmacSecret', rotulo: 'Segredo HMAC do webhook', secreto: true, opcional: true, dica: 'Pelo menos 32 caracteres. A WuzAPI assina cada evento com ele. Em branco: o ZapFlow gera um.' },
+          { id: 'webhookBaseUrl', rotulo: 'URL do ZapFlow vista pela WuzAPI', opcional: true, exemplo: 'http://zapflow:4180', dica: 'Endereço que a WuzAPI usa para chegar neste ZapFlow. Padrão: http://zapflow:4180 (rede interna).' },
+        ],
+      },
+      {
         id: 'meta',
         nome: 'API Oficial da Meta (Cloud API)',
-        resumo: 'Conexão oficial do WhatsApp Business (Meta). Recomendado para CRM em produção — sem risco de banimento.',
+        resumo: 'Conexão oficial do WhatsApp Business (Meta), com templates e webhook assinado.',
         oficial: true,
         recomendado: true,
-        badge: 'Oficial Meta · Sem risco de ban',
+        badge: 'Oficial Meta',
         ondePegar: { texto: 'Meta for Developers → WhatsApp → Configuração da API', link: 'https://developers.facebook.com/apps' },
         campos: [
           { id: 'phoneNumberId', rotulo: 'Phone Number ID', exemplo: '123456789012345' },
@@ -90,27 +107,17 @@ export const CONNECTION_GROUPS = [
         ],
       },
       {
-        id: 'wuzapi',
-        nome: 'WhatsApp (WuzAPI)',
-        resumo: 'WhatsApp por QR Code pela WuzAPI da BF Labs (container na mesma rede do ZapFlow). O pareamento é feito aqui mesmo, sem abrir o painel da WuzAPI. Não oficial: use um número com proxy próprio.',
-        naoOficial: true,
-        riscoBan: true,
-        badge: 'Não oficial · Risco de ban',
-        campos: [
-          { id: 'baseUrl', rotulo: 'URL da WuzAPI', tipo: 'url', opcional: true, exemplo: 'http://wuzapi:8080', dica: 'Padrão: http://wuzapi:8080 (rede interna do Docker).' },
-          { id: 'token', rotulo: 'Token da instância', secreto: true },
-          { id: 'hmacSecret', rotulo: 'Segredo HMAC do webhook', secreto: true, minimo: 32, dica: 'Pelo menos 32 caracteres. A WuzAPI assina cada evento com ele.' },
-          { id: 'webhookToken', rotulo: 'Token do webhook', secreto: true, opcional: true, dica: 'Gerado automaticamente se ficar vazio. Vai na URL do webhook cadastrada na WuzAPI.' },
-          { id: 'webhookBaseUrl', rotulo: 'URL do ZapFlow vista pela WuzAPI', tipo: 'url', opcional: true, exemplo: 'http://zapflow:4180', dica: 'Endereço que a WuzAPI usa para chegar neste ZapFlow. Padrão: http://zapflow:4180 (rede interna).' },
-        ],
+        id: 'baileys',
+        nome: 'Baileys (QR Code local)',
+        resumo: 'Conecta lendo o QR code com o celular, direto no servidor do ZapFlow. Sem mensalidade.',
+        nativo: true,
+        oculto: true, // não é oferecido na tela: o QR é pela WuzAPI. O código segue aqui para facilitar as atualizações do ZapFlow.
+        campos: [],
       },
       {
         id: 'evolution',
         nome: 'Evolution API',
-        resumo: 'Gateway não oficial (self-hosted ou contratado) baseado em WhatsApp Web. Risco de banimento do número.',
-        naoOficial: true,
-        riscoBan: true,
-        badge: 'Não oficial · Risco de ban',
+        resumo: 'Gateway self-hosted ou contratado, baseado no WhatsApp Web.',
         ondePegar: { texto: 'Documentação da Evolution API', link: 'https://doc.evolution-api.com' },
         campos: [
           { id: 'url', rotulo: 'URL da Evolution', tipo: 'url', exemplo: 'https://evolution.seudominio.com' },
@@ -121,10 +128,7 @@ export const CONNECTION_GROUPS = [
       {
         id: 'zapi',
         nome: 'Z-API',
-        resumo: 'Gateway não oficial por QR code em nuvem brasileira. Risco de banimento do número pela Meta.',
-        naoOficial: true,
-        riscoBan: true,
-        badge: 'Não oficial · Risco de ban',
+        resumo: 'Gateway por QR code em nuvem brasileira.',
         ondePegar: { texto: 'Painel da Z-API → Instâncias', link: 'https://app.z-api.io' },
         campos: [
           { id: 'instancia', rotulo: 'ID da instância' },
@@ -135,10 +139,7 @@ export const CONNECTION_GROUPS = [
       {
         id: 'uazapi',
         nome: 'UAZAPI',
-        resumo: 'API não oficial de WhatsApp por instância. Sujeita a bloqueio/banimento pela Meta.',
-        naoOficial: true,
-        riscoBan: true,
-        badge: 'Não oficial · Risco de ban',
+        resumo: 'API de WhatsApp por instância.',
         ondePegar: { texto: 'Documentação UAZAPI', link: 'https://uazapi.dev' },
         campos: [
           { id: 'url', rotulo: 'URL base da UAZAPI', tipo: 'url', exemplo: 'https://free.uazapi.com' },
@@ -148,10 +149,7 @@ export const CONNECTION_GROUPS = [
       {
         id: 'waha',
         nome: 'WAHA / WPPConnect',
-        resumo: 'Servidor não oficial HTTP (Docker/self-hosted) conectado via WhatsApp Web. Risco de banimento.',
-        naoOficial: true,
-        riscoBan: true,
-        badge: 'Não oficial · Risco de ban',
+        resumo: 'Servidor HTTP (Docker/self-hosted) conectado via WhatsApp Web.',
         ondePegar: { texto: 'Documentação WAHA', link: 'https://waha.devlike.pro' },
         campos: [
           { id: 'url', rotulo: 'URL do servidor WAHA', tipo: 'url', exemplo: 'http://127.0.0.1:3000' },
@@ -564,10 +562,10 @@ const DEFAULT_SYSTEM_CONFIG = {
   ],
 };
 
-const AVATARS_DIR = path.join(DATA_DIR, 'uploads', 'avatars');
-const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
+export const AVATARS_DIR = path.join(DATA_DIR, 'uploads', 'avatars');
+export const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
 
-function detectImageTypeFromMagic(buf) {
+export function detectImageTypeFromMagic(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
   // PNG: 89 50 4E 47 0D 0A 1A 0A
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
@@ -665,28 +663,11 @@ const DEFAULT_GUARDRAILS = {
 };
 
 function readConnectionsStore() {
-  const store = getSetting('garimpo_connections', { active: {}, providers: {} });
-  // O QR local (Baileys) foi removido: quem o tinha como provedor ativo passa para a WuzAPI (que pede novo QR).
-  if (store.active?.whatsapp === 'baileys' || store.providers?.whatsapp?.baileys) {
-    if (store.active?.whatsapp === 'baileys') store.active.whatsapp = 'wuzapi';
-    store.migradoDoQrLocal = true; // a tela avisa até a WuzAPI ser configurada
-    if (store.providers?.whatsapp) delete store.providers.whatsapp.baileys;
-    setSetting('garimpo_connections', store);
-  }
-  return store;
+  return getSetting('garimpo_connections', { active: {}, providers: {} });
 }
 
 function writeConnectionsStore(store) {
   setSetting('garimpo_connections', store);
-}
-
-/** Backend-only: grava um campo secreto de um provedor (ex.: token do webhook gerado depois do cadastro). */
-export function saveConnectionSecret(groupId, providerId, fieldId, plain) {
-  const store = readConnectionsStore();
-  store.providers = store.providers || {};
-  store.providers[groupId] = store.providers[groupId] || {};
-  store.providers[groupId][providerId] = { ...(store.providers[groupId][providerId] || {}), [fieldId]: encryptSecret(plain) };
-  writeConnectionsStore(store);
 }
 
 /** Backend-only: lê configuração descriptografada de um provedor de conexão. Jamais enviar ao frontend. */
@@ -767,8 +748,8 @@ function buildConnectionsSummary(deps, req) {
     // Sync native ZapFlow configs so existing setups appear connected immediately
     if (g.id === 'whatsapp') {
       if (!ativo && waStatus?.status === 'connected') ativo = 'wuzapi';
-      if (waStatus?.status === 'connected' && ativo === 'wuzapi') {
-        provedores.wuzapi = { ...(provedores.wuzapi || {}), status: { preenchido: true, mostra: waStatus.connectedUser?.name || 'Conectado' } };
+      if (waStatus?.status === 'connected') {
+        provedores.baileys = { status: { preenchido: true, mostra: waStatus.connectedUser?.name || 'Conectado' } };
       }
     }
     if (g.id === 'ia' && aiCfg?.provider && aiCfg?.apiKey) {
@@ -808,15 +789,11 @@ function buildConnectionsSummary(deps, req) {
     if (g.id === 'mcp') {
       ativo = 'mcp_local';
       provedores.mcp_local = {
-        endpoint: { preenchido: true, mostra: `${base}/mcp` },
+        endpoint: { preenchido: true, mostra: comUnidade(`${base}/mcp`) },
       };
     }
 
-    const w = store.providers?.whatsapp?.wuzapi;
-    const aviso = g.id === 'whatsapp' && store.migradoDoQrLocal && !(w?.token && w?.hmacSecret)
-      ? 'WhatsApp agora usa WuzAPI: configure o token da instância e o segredo HMAC abaixo e gere o QR Code. O QR local anterior foi desativado.'
-      : undefined;
-    resumo[g.id] = { ativo, provedores, ...(aviso ? { aviso } : {}) };
+    resumo[g.id] = { ativo, provedores };
   }
 
   const webhooks = {
@@ -828,7 +805,9 @@ function buildConnectionsSummary(deps, req) {
     zapi: [`${base}/api/webhooks/zapi`],
   };
 
-  return { groups: CONNECTION_GROUPS, resumo, webhooks, base };
+  // O que a tela não oferece (Baileys) não vai na lista.
+  const groups = CONNECTION_GROUPS.map((g) => ({ ...g, provedores: g.provedores.filter((p) => !p.oculto) }));
+  return { groups, resumo, webhooks, base };
 }
 
 function syncToNativeConfig(groupId, providerId, plainValues) {
@@ -838,8 +817,9 @@ function syncToNativeConfig(groupId, providerId, plainValues) {
       ...prev,
       provider: providerId,
       model: plainValues.modelo || prev.model || 'gpt-5-mini',
-      apiKey: plainValues.chave !== undefined ? plainValues.chave : prev.apiKey,
-      baseUrl: plainValues.url || prev.baseUrl || '',
+      // Chave e endereço andam juntos: endereço novo sem chave nova não herda a chave antiga.
+      apiKey: plainValues.chave !== undefined ? plainValues.chave : (plainValues.url || '') === (prev.baseUrl || '') ? prev.apiKey : '',
+      baseUrl: plainValues.chave !== undefined ? plainValues.url || '' : plainValues.url || prev.baseUrl || '',
     });
   } else if (groupId === 'checkout' && providerId === 'pix_manual') {
     const prev = getSetting('pix_config', { key: '', merchantName: 'ZAPFLOW', city: 'SAO PAULO' });
@@ -882,7 +862,7 @@ export function registerSystemRoutes(app, deps) {
     res.json({ ok: true, ...buildConnectionsSummary(deps, req) });
   });
 
-  app.post('/api/system/connections/:group/:provider', async (req, res) => {
+  app.post('/api/system/connections/:group/:provider', (req, res) => {
     const { group: groupId, provider: providerId } = req.params;
     const g = CONNECTION_GROUPS.find((x) => x.id === groupId);
     const p = g?.provedores.find((x) => x.id === providerId);
@@ -895,6 +875,8 @@ export function registerSystemRoutes(app, deps) {
     const existing = store.providers[groupId][providerId] || {};
     const nextStored = { ...existing };
     const plainValues = {};
+    // O segredo foi dado para um endereço: trocou o endereço, informe o segredo de novo.
+    const enderecoMudou = p.campos.some((c) => c.tipo === 'url' && !c.secreto && fields[c.id] !== undefined && fields[c.id] !== null && String(fields[c.id]).trim() !== '' && String(fields[c.id]).trim() !== String(existing[c.id] || ''));
 
     for (const c of p.campos) {
       const incoming = fields[c.id];
@@ -905,7 +887,9 @@ export function registerSystemRoutes(app, deps) {
         continue;
       }
       if (incoming === undefined || incoming === null || String(incoming).trim() === '') {
-        if (c.secreto && existing[c.id]) {
+        if (c.secreto && existing[c.id] && enderecoMudou) {
+          delete nextStored[c.id];
+        } else if (c.secreto && existing[c.id]) {
           plainValues[c.id] = decryptSecret(existing[c.id]);
         } else if (!c.secreto && existing[c.id]) {
           plainValues[c.id] = String(existing[c.id]);
@@ -917,15 +901,10 @@ export function registerSystemRoutes(app, deps) {
       nextStored[c.id] = c.secreto ? encryptSecret(clean) : clean;
     }
 
-    if (groupId === 'whatsapp' && providerId === 'wuzapi' && !plainValues.webhookToken) {
-      plainValues.webhookToken = 'zwz_' + crypto.randomBytes(24).toString('hex'); // segredo da URL do webhook
-      nextStored.webhookToken = encryptSecret(plainValues.webhookToken);
-    }
-    const tooShort = p.campos.find((c) => c.minimo && plainValues[c.id] && plainValues[c.id].length < c.minimo);
-    if (tooShort) return res.status(400).json({ ok: false, error: `${tooShort.rotulo}: use pelo menos ${tooShort.minimo} caracteres.` });
     const missing = p.campos.filter((c) => !c.opcional && c.tipo !== 'booleano' && !plainValues[c.id]);
     if (missing.length > 0 && p.campos.length > 0) {
-      return res.status(400).json({ ok: false, error: `Preencha: ${missing.map((m) => m.rotulo).join(', ')}.` });
+      const aviso = enderecoMudou && missing.some((m) => m.secreto) ? ' Você trocou o endereço: a chave salva não vai para o endereço novo.' : '';
+      return res.status(400).json({ ok: false, error: `Preencha: ${missing.map((m) => m.rotulo).join(', ')}.${aviso}` });
     }
 
     store.providers[groupId][providerId] = nextStored;
@@ -934,12 +913,10 @@ export function registerSystemRoutes(app, deps) {
       syncToNativeConfig(groupId, providerId, plainValues);
     }
     writeConnectionsStore(store);
-    // Token, HMAC ou URLs mudaram: o gateway ainda tem os antigos e passaria a recusar (401) os webhooks em silêncio.
-    const aviso = groupId === 'whatsapp' && providerId === 'wuzapi' && store.active[groupId] === providerId ? (await deps.reapplyWhatsAppConfig?.())?.warning : undefined;
-    res.json({ ok: true, ...(aviso ? { aviso } : {}), ...buildConnectionsSummary(deps, req) });
+    res.json({ ok: true, ...buildConnectionsSummary(deps, req) });
   });
 
-  app.post('/api/system/connections/:group/:provider/activate', async (req, res) => {
+  app.post('/api/system/connections/:group/:provider/activate', (req, res) => {
     const { group: groupId, provider: providerId } = req.params;
     const g = CONNECTION_GROUPS.find((x) => x.id === groupId);
     const p = g?.provedores.find((x) => x.id === providerId);
@@ -954,8 +931,7 @@ export function registerSystemRoutes(app, deps) {
     }
     syncToNativeConfig(groupId, providerId, plainValues);
     writeConnectionsStore(store);
-    const aviso = groupId === 'whatsapp' && providerId === 'wuzapi' ? (await deps.reapplyWhatsAppConfig?.())?.warning : undefined;
-    res.json({ ok: true, ...(aviso ? { aviso } : {}), ...buildConnectionsSummary(deps, req) });
+    res.json({ ok: true, ...buildConnectionsSummary(deps, req) });
   });
 
   app.delete('/api/system/connections/:group/:provider', (req, res) => {
@@ -975,11 +951,10 @@ export function registerSystemRoutes(app, deps) {
         const result = await runProviderTest(providerId);
         return res.json({...result,error:result.ok ? undefined : result.message});
       }
-      if (groupId === 'whatsapp' && providerId === 'wuzapi') {
-        const wa = await deps.testWhatsAppConnection();
-        return res.json(wa.status === 'connected'
-          ? { ok: true, message: `Conectado como ${wa.connectedUser?.name || 'WhatsApp'}.` }
-          : { ok: false, error: wa.lastError || (wa.status === 'qr' ? 'Aguardando a leitura do QR Code.' : 'WuzAPI sem WhatsApp pareado. Clique em Gerar QR Code.') });
+      if (groupId === 'whatsapp' && providerId === 'baileys') {
+        const wa = deps.getWhatsAppStatus();
+        if (wa.status === 'connected') return res.json({ ok: true, message: `Conectado como ${wa.connectedUser?.name || 'WhatsApp'}.` });
+        return res.json({ ok: false, error: 'WhatsApp Baileys desconectado. Gere o QR Code para parear.' });
       }
       if (groupId === 'ia') {
         const { testConsultAiConnection } = await import('./ai.mjs');
@@ -1192,9 +1167,9 @@ export function registerSystemRoutes(app, deps) {
 
   // --- Travas Operacionais (Garimpo /travas) ---
   app.get('/api/system/guardrails', (_req, res) => {
-    const today = new Date().toISOString().slice(0, 10);
-    const sentToday = db.prepare("SELECT COUNT(*) as c FROM messages WHERE sender IN ('ai','human') AND created_at LIKE ?").get(`${today}%`)?.c || 0;
-    const aiToday = db.prepare("SELECT COUNT(*) as c FROM messages WHERE sender = 'ai' AND created_at LIKE ?").get(`${today}%`)?.c || 0;
+    const desde = inicioDoDiaLocal();
+    const sentToday = db.prepare("SELECT COUNT(*) as c FROM messages WHERE sender IN ('ai','human') AND created_at >= ?").get(desde)?.c || 0;
+    const aiToday = db.prepare("SELECT COUNT(*) as c FROM messages WHERE sender = 'ai' AND created_at >= ?").get(desde)?.c || 0;
     res.json({
       ok: true,
       guardrails: readGuardrails(),

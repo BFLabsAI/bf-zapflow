@@ -3,7 +3,7 @@
  *   NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-whatsapp-fila-envio.mjs
  */
 import assert from 'node:assert/strict';
-import { createSendQueue } from '../server/whatsapp-send-queue.mjs';
+import { createSendQueue } from '../server/baileys.mjs';
 
 const GAP = 120;
 const enqueue = createSendQueue(() => GAP);

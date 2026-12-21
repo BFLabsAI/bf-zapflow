@@ -148,8 +148,16 @@ const msgEvent = (i, message, extra = {}) => ({ type: 'Message', event: { Info: 
     const r = await downloadMedia({ id: 'X1', url: 'https://r2/x', mimeType, fileName }, { dir, safeFetch: sf('<script>') });
     assert.match(r.file, /\.bin$/, `${fileName} (${mimeType || 'sem mime'}) vira .bin`);
   }
-  const pdf = await downloadMedia({ id: 'D1', url: 'https://r2/y', mimeType: 'application/pdf', fileName: 'p.html' }, { dir, safeFetch: sf('%PDF') });
+  const pdf = await downloadMedia({ id: 'D1', url: 'https://r2/y', mimeType: 'application/pdf', fileName: 'p.html' }, { dir, safeFetch: sf('%PDF-1.4 conteudo') });
   assert.match(pdf.file, /\.pdf$/);
+  assert.equal(pdf.unverified, false);
+
+  // o tipo declarado não vale: conteúdo que não bate com ele vira .bin (só download)
+  const falso = await downloadMedia({ id: 'F1', url: 'https://r2/f', kind: 'image', mimeType: 'image/png' }, { dir, safeFetch: sf('<html><script>alert(1)</script>') });
+  assert.match(falso.file, /\.bin$/);
+  assert.equal(falso.unverified, true);
+  const tipoErrado = await downloadMedia({ id: 'F2', url: 'https://r2/f', kind: 'audio', mimeType: 'application/pdf' }, { dir, safeFetch: sf('%PDF-1.4 conteudo') });
+  assert.match(tipoErrado.file, /\.bin$/, 'um PDF não vale como áudio');
 
   // limite de 25 MB ("grande demais" do porteiro vira MediaTooLargeError)
   const tooBig = async () => { throw new Error('Resposta grande demais (limite de 25600 KB).'); };

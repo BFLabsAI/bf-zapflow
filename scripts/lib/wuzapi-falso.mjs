@@ -68,7 +68,8 @@ export async function startFakeWuzapi() {
       if (route === 'POST /chat/presence') return ok({ Details: 'ok' });
       if (route === 'POST /chat/send/text' || route === 'POST /chat/send/audio') {
         n += 1;
-        return ok({ Details: 'Sent', Id: `WZ${n}`, Timestamp: 1760000000 + n });
+        // Como o gateway real: o Id pedido na requisição é o da mensagem.
+        return ok({ Details: 'Sent', Id: body?.Id || `WZ${n}`, Timestamp: 1760000000 + n });
       }
       return envelope(res, 404, { code: 404, success: false, error: 'rota' });
     });
@@ -85,18 +86,26 @@ export async function startFakeWuzapi() {
       state.connected = true;
       state.loggedIn = true;
     },
-    /** Token do webhook que o ZapFlow cadastrou (vem na URL registrada). */
+    /** Endereço do webhook que o ZapFlow cadastrou (leva ?n=<número>&token=<token do número>). */
+    webhookUrl: () => state.webhook,
     webhookToken: () => new URL(state.webhook).searchParams.get('token'),
+    webhookNumero: () => new URL(state.webhook).searchParams.get('n'),
     stop: () => server.close(),
   };
 }
 
-/** Cadastra e ativa a WuzAPI falsa no servidor de teste. */
-export function ativarWuzapiFalsa(api, gw, { webhookBaseUrl = 'http://zapflow:4180' } = {}) {
-  return api('/api/system/connections/whatsapp/wuzapi', {
+/** Cadastra a WuzAPI falsa como um número da unidade (e, com `conectar`, liga a sessão). */
+export async function criarNumeroWuzapi(api, gw, { nome = 'Principal', webhookBaseUrl = 'http://zapflow:4180', hmacSecret = HMAC_FALSO, unidade, conectar = true, respostaAutomatica = true } = {}) {
+  const headers = unidade ? { 'x-zapflow-unidade': unidade } : {};
+  const r = await api('/api/whatsapp/numeros', {
     method: 'POST',
-    body: { fields: { baseUrl: gw.url, token: TOKEN_FALSO, hmacSecret: HMAC_FALSO, webhookBaseUrl }, activate: true },
+    headers,
+    body: { nome, cor: '#16a34a', provedor: 'wuzapi', respostaAutomatica, config: { baseUrl: gw.url, token: TOKEN_FALSO, ...(hmacSecret ? { hmacSecret } : {}), webhookBaseUrl } },
   });
+  if (r.status !== 200) throw new Error(`não criou o número: ${r.text}`);
+  const numero = r.json.numero;
+  if (conectar) await api(`/api/whatsapp/numeros/${numero.id}/conectar`, { method: 'POST', headers });
+  return numero;
 }
 
 /** Corpo do webhook no formato do gateway real (JSON achatado em Info). */
@@ -113,11 +122,18 @@ export function eventoMensagem({ id, chat, fromMe = false, text, name = 'Cliente
   };
 }
 
-/** POST do webhook assinado como o gateway faz: token na URL, HMAC hex do corpo no header. */
-export async function postarWebhook(base, token, body, { hmac = HMAC_FALSO } = {}) {
+/**
+ * POST do webhook assinado como o gateway faz: HMAC hex do corpo no header.
+ * `destino`: o endereço que o ZapFlow cadastrou (gw.webhookUrl()), "?token=..." solto ou null (sem query).
+ */
+export async function postarWebhook(base, destino, body, { hmac = HMAC_FALSO } = {}) {
   const raw = JSON.stringify(body);
   const headers = { 'Content-Type': 'application/json' };
   if (hmac) headers['x-hmac-signature'] = crypto.createHmac('sha256', hmac).update(raw).digest('hex');
-  const query = token === null ? '' : `?token=${encodeURIComponent(token)}`;
-  return fetch(`${base}/api/whatsapp/webhook/wuzapi${query}`, { method: 'POST', headers, body: raw });
+  let alvo = '/api/whatsapp/webhook/wuzapi';
+  if (typeof destino === 'string' && /^https?:/.test(destino)) {
+    const u = new URL(destino);
+    alvo = `${u.pathname}${u.search}`;
+  } else if (destino !== null) alvo += `?token=${encodeURIComponent(destino)}`;
+  return fetch(`${base}${alvo}`, { method: 'POST', headers, body: raw });
 }

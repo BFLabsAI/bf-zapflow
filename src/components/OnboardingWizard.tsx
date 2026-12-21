@@ -71,18 +71,6 @@ export function OnboardingWizard({ data, initialStep = 'perfil', onClose, onFini
     loadOnboarding();
   }, [loadOnboarding]);
 
-  // No passo do WhatsApp o QR muda e a leitura no celular conclui sozinha: consulta o status a cada 3 s.
-  useEffect(() => {
-    if (step !== 'whatsapp') return;
-    const iv = setInterval(async () => {
-      try {
-        await fetch('/api/whatsapp/status');
-        await refreshBootstrap();
-      } catch {}
-    }, 3000);
-    return () => clearInterval(iv);
-  }, [step, refreshBootstrap]);
-
   const idx = STEPS.findIndex((s) => s.id === step);
   const goNext = () => {
     setError('');
@@ -90,7 +78,26 @@ export function OnboardingWizard({ data, initialStep = 'perfil', onClose, onFini
     if (next) setStep(next.id);
   };
 
-  const waReady = checklist.whatsapp || data.whatsapp.status === 'connected';
+  // Status do WhatsApp ao vivo: enquanto o QR é gerado ou espera a leitura, a tela pergunta de novo
+  // sozinha (antes o QR só aparecia com F5, e a pessoa clicava de novo em "Gerar QR Code").
+  const [waAoVivo, setWaAoVivo] = useState<Props['data']['whatsapp'] | null>(null);
+  const wa = waAoVivo || data.whatsapp;
+  const esperandoQr = wa.status === 'connecting' || wa.status === 'qr';
+  useEffect(() => {
+    if (step !== 'whatsapp' || !esperandoQr) return;
+    const t = window.setInterval(async () => {
+      try {
+        const r = await fetch('/api/whatsapp/status');
+        if (!r.ok) return;
+        const st = await r.json();
+        setWaAoVivo(st);
+        if (st.status === 'connected') refreshBootstrap();
+      } catch {}
+    }, 2500);
+    return () => window.clearInterval(t);
+  }, [step, esperandoQr, refreshBootstrap]);
+
+  const waReady = checklist.whatsapp || wa.status === 'connected';
   const iaReady = checklist.ia || data.aiConfig.hasKey;
   const pixReady = checklist.checkout || Boolean(data.pixConfig?.key);
   const readyCount = [true, waReady, iaReady, pixReady].filter(Boolean).length;
@@ -275,7 +282,7 @@ export function OnboardingWizard({ data, initialStep = 'perfil', onClose, onFini
               <p className="onb-kicker mono">PASSO 2 DE 4 · WHATSAPP</p>
               <h1>Conecte o WhatsApp da operação.</h1>
               <p className="onb-sub">
-                Duas formas: a <strong>API oficial da Meta</strong> (recomendada para CRM) ou o <strong>QR Code (WuzAPI)</strong> para testar rápido.
+                Duas formas: o <strong>QR Code pela WuzAPI</strong> (recomendado, o número é cadastrado em Conexões → WhatsApp) ou a <strong>API oficial da Meta</strong>.
               </p>
               <div className="onb-wa-warn" role="note">
                 <AlertTriangle size={18} />
@@ -283,37 +290,37 @@ export function OnboardingWizard({ data, initialStep = 'perfil', onClose, onFini
                   <strong>O QR Code (WuzAPI) não é oficial.</strong>
                   <p>
                     Ele imita o WhatsApp Web e não tem aval da Meta. Disparo em massa, muita mensagem automática ou contato que não te conhece
-                    pode <strong>bloquear o número</strong>. Para operar um CRM de verdade use a <strong>WhatsApp Cloud API (oficial)</strong> em
-                    Conexões → WhatsApp → Meta. Se for usar o QR, use um número secundário e não faça disparo para lista fria.
+                    pode <strong>bloquear o número</strong>. Se preferir a <strong>WhatsApp Cloud API (oficial)</strong>, cadastre um número com ela em
+                    Conexões → WhatsApp. Se for usar o QR, use um número com proxy próprio e não faça disparo para lista fria.
                   </p>
                 </div>
               </div>
               <div className="onb-card">
                 <div className="sys-native-row">
                   <div>
-                    <strong>WhatsApp (WuzAPI · QR Code · não oficial)</strong>
+                    <strong>QR Code pela WuzAPI (não oficial)</strong>
                     <p>
-                      {data.whatsapp.connectedUser
-                        ? `Conectado como ${data.whatsapp.connectedUser.name}`
-                        : `Estado atual: ${data.whatsapp.status}`}
+                      {wa.connectedUser
+                        ? `Conectado como ${wa.connectedUser.name}`
+                        : `Estado atual: ${wa.status}`}
                     </p>
                   </div>
                   <button
                     type="button"
                     className="btn btn-acao"
+                    disabled={esperandoQr || wa.status === 'connected'}
                     onClick={async () => {
-                      await fetch('/api/whatsapp/connect', { method: 'POST' });
-                      await refreshBootstrap();
+                      const r = await fetch('/api/whatsapp/connect', { method: 'POST' });
+                      if (r.ok) setWaAoVivo(await r.json());
                       onToast('Gerando QR Code…');
                     }}
                   >
-                    <QrCode size={15} /> Gerar QR Code
+                    <QrCode size={15} /> {esperandoQr ? (wa.qrDataUrl ? 'Esperando a leitura…' : 'Gerando QR Code…') : 'Gerar QR Code'}
                   </button>
                 </div>
-                {data.whatsapp.lastError && <p className="proposal-error">{data.whatsapp.lastError}</p>}
-                {data.whatsapp.qrDataUrl && (
+                {wa.qrDataUrl && (
                   <div className="sys-qr-wrap">
-                    <img src={data.whatsapp.qrDataUrl} alt="QR Code WhatsApp" width={210} height={210} />
+                    <img src={wa.qrDataUrl} alt="QR Code WhatsApp" width={210} height={210} />
                     <span>Abra o WhatsApp → Aparelhos conectados → Conectar aparelho</span>
                   </div>
                 )}

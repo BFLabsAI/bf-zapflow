@@ -19,7 +19,7 @@ Você, como quem instala e opera o ZapFlow, é o responsável por:
 
 ## 3. WhatsApp
 
-- **Baileys (QR Code) não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta. O número pode ser **restringido ou banido** pelo WhatsApp, principalmente com disparo em massa, automação agressiva ou mensagens para quem não pediu. Você assume esse risco ao usar o QR.
+- **O QR Code (WuzAPI) não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta. O número pode ser **restringido ou banido** pelo WhatsApp, principalmente com disparo em massa, automação agressiva ou mensagens para quem não pediu. Você assume esse risco ao usar o QR.
 - **API oficial (WhatsApp Cloud API).** Ao usá-la, você também se sujeita aos [Termos do WhatsApp Business](https://www.whatsapp.com/legal/business-terms) e à [Política do WhatsApp Business](https://business.whatsapp.com/policy), incluindo opt-in do cliente e regras de modelos de mensagem.
 - **Respostas automáticas** são configuradas por você. O conteúdo enviado em seu nome é de sua responsabilidade.
 
@@ -58,7 +58,7 @@ Estes termos podem ser atualizados junto com o projeto. A versão em vigor é a 
 
 ## 10. Contato
 
-Dúvidas: [@mongarde_ no X](https://x.com/mongarde_) ou no [grupo do WhatsApp](https://chat.whatsapp.com/Ls9XNiIPoM0LmLYgsHRfPV).
+Dúvidas: [@mongarde no X](https://x.com/mongarde) ou no [grupo do WhatsApp](https://chat.whatsapp.com/Ls9XNiIPoM0LmLYgsHRfPV).
 
 ---
 

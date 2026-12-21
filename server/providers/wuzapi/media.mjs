@@ -1,18 +1,17 @@
-// Baixa a mídia recebida (URL pré-assinada vale ~1h, então é na hora) e grava em data/media/wa_<id>.<ext>,
-// o arquivo é servido em /api/media/<arquivo>.
+// Baixa a mídia recebida (URL pré-assinada vale ~1h, então é na hora) e grava na pasta de mídia da unidade
+// como wa_<id>-<hash>.<ext>; o arquivo é servido em /api/media/<arquivo>.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { safeFetch } from '../../net-guard.mjs';
+import { safeMediaExt } from '../../midia-recebida.mjs';
 
 export const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
 export const DEFAULT_MEDIA_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'data', 'media');
-const EXT = {
-  'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm',
-  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
-  'video/mp4': 'mp4', 'application/pdf': 'pdf',
-};
+// Extensões que cada tipo de mídia pode ter. O resto vira .bin (só download, nunca aberto no navegador).
+const KIND_EXT = { image: ['jpg', 'png', 'webp'], audio: ['ogg', 'mp3', 'm4a'], document: ['pdf', 'jpg', 'png', 'webp'] };
+const TODAS_EXT = [...new Set(Object.values(KIND_EXT).flat())]; // sem o tipo declarado, vale qualquer uma delas
 
 export class MediaTooLargeError extends Error {
   constructor(bytes) {
@@ -22,15 +21,9 @@ export class MediaTooLargeError extends Error {
   }
 }
 
-// Extensão só da lista fixa abaixo (derivada do mimeType). A do fileName do remetente nunca vale:
-// .html/.svg/.php em /api/media viraria XSS armazenado.
-function extensionFor(mimeType) {
-  return EXT[String(mimeType || '').split(';')[0].trim().toLowerCase()] || 'bin';
-}
-
 /**
- * @param {{id: string, url?: string, base64?: string, mimeType?: string}} media
- * @returns {Promise<{file: string, url: string, path: string, buffer: Buffer, bytes: number, mimeType: string}>}
+ * @param {{id: string, kind?: 'image'|'audio'|'document', url?: string, base64?: string, mimeType?: string}} media
+ * @returns {Promise<{file: string, url: string, path: string, buffer: Buffer, bytes: number, mimeType: string, unverified: boolean}>}
  *   `url` é o caminho público (/api/media/<arquivo>); `buffer` serve para transcrever sem reler o disco.
  * @throws {MediaTooLargeError} acima de 25 MB (nada é gravado).
  */
@@ -60,9 +53,12 @@ export async function downloadMedia(media, { dir = DEFAULT_MEDIA_DIR, safeFetch:
   const mimeType = String(media.mimeType || '');
   // O hash do id original evita que ids diferentes ("a/b" e "ab") caiam no mesmo arquivo.
   const hash = crypto.createHash('sha256').update(rawId).digest('hex').slice(0, 8);
-  const file = `wa_${safeId}-${hash}.${extensionFor(mimeType)}`;
+  // O tipo declarado pelo remetente não vale nada: os primeiros bytes têm que bater, senão vira .bin.
+  let ext = safeMediaExt(mimeType, buffer);
+  if (!(KIND_EXT[media.kind] || TODAS_EXT).includes(ext)) ext = 'bin';
+  const file = `wa_${safeId}-${hash}.${ext}`;
   fs.mkdirSync(dir, { recursive: true });
   const target = path.join(dir, file);
   fs.writeFileSync(target, buffer);
-  return { file, url: `/api/media/${file}`, path: target, buffer, bytes: buffer.length, mimeType };
+  return { file, url: `/api/media/${file}`, path: target, buffer, bytes: buffer.length, mimeType, unverified: ext === 'bin' };
 }
