@@ -194,6 +194,7 @@ const GROUP_ORDER = ['ia', 'whatsapp', 'agenda', 'midia', 'checkout', 'voz', 'tr
 
 const PROVIDER_MONOGRAM: Record<string, string> = {
   baileys: 'WA',
+  wuzapi: 'WZ',
   evolution: 'Ev',
   meta: 'Me',
   zapi: 'ZA',
@@ -835,7 +836,7 @@ export function ConnectionsHub({
         <div className="sys-section">
           {!nivelEmpresa && (
           <div className="bento-grid-4">
-            <article className="bento-card sys-bento-click" onClick={() => { setSelectedGroupId('whatsapp'); setSelectedProviderId(resumo.whatsapp?.ativo || 'baileys'); }}>
+            <article className="bento-card sys-bento-click" onClick={() => { setSelectedGroupId('whatsapp'); setSelectedProviderId(resumo.whatsapp?.ativo || 'wuzapi'); }}>
               <div className="bento-head">
                 <div>
                   <div className="bento-title">WhatsApp</div>

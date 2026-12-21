@@ -282,23 +282,23 @@ export function OnboardingWizard({ data, initialStep = 'perfil', onClose, onFini
               <p className="onb-kicker mono">PASSO 2 DE 4 · WHATSAPP</p>
               <h1>Conecte o WhatsApp da operação.</h1>
               <p className="onb-sub">
-                Duas formas: a <strong>API oficial da Meta</strong> (recomendada para CRM) ou o <strong>QR Code (Baileys)</strong> para testar rápido.
+                Duas formas: o <strong>QR Code pela WuzAPI</strong> (recomendado, o número é cadastrado em Conexões → WhatsApp) ou a <strong>API oficial da Meta</strong>.
               </p>
               <div className="onb-wa-warn" role="note">
                 <AlertTriangle size={18} />
                 <div>
-                  <strong>Baileys não é oficial.</strong>
+                  <strong>O QR Code (WuzAPI) não é oficial.</strong>
                   <p>
                     Ele imita o WhatsApp Web e não tem aval da Meta. Disparo em massa, muita mensagem automática ou contato que não te conhece
-                    pode <strong>bloquear o número</strong>. Para operar um CRM de verdade use a <strong>WhatsApp Cloud API (oficial)</strong> em
-                    Conexões → WhatsApp → Meta. Se for usar o QR, use um número secundário e não faça disparo para lista fria.
+                    pode <strong>bloquear o número</strong>. Se preferir a <strong>WhatsApp Cloud API (oficial)</strong>, cadastre um número com ela em
+                    Conexões → WhatsApp. Se for usar o QR, use um número com proxy próprio e não faça disparo para lista fria.
                   </p>
                 </div>
               </div>
               <div className="onb-card">
                 <div className="sys-native-row">
                   <div>
-                    <strong>Baileys (QR Code local · não oficial)</strong>
+                    <strong>QR Code pela WuzAPI (não oficial)</strong>
                     <p>
                       {wa.connectedUser
                         ? `Conectado como ${wa.connectedUser.name}`

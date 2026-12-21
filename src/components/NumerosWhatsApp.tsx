@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Pencil, Plus, Power, PowerOff, QrCode, Star, Trash2 } from 'lucide-react';
+import { Check, Copy, Link2Off, Pencil, Plus, Power, PowerOff, QrCode, Star, Trash2 } from 'lucide-react';
 import { chamarRede } from '../lib/rede';
 
 type Campo = { id: string; rotulo: string; secreto: boolean; opcional: boolean; exemplo: string; dica: string };
-type Provedor = { id: string; nome: string; oficial: boolean; qr: boolean; campos: Campo[]; ondePegar: { texto: string; link: string } | null };
+type Provedor = { id: string; nome: string; resumo?: string; oficial: boolean; recomendado?: boolean; qr: boolean; campos: Campo[]; ondePegar: { texto: string; link: string } | null };
 type Numero = {
   id: string;
   nome: string;
@@ -43,6 +43,7 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
   const [erro, setErro] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [confirmarRemocao, setConfirmarRemocao] = useState<string | null>(null);
+  const [confirmarDesvinculo, setConfirmarDesvinculo] = useState<string | null>(null);
 
   async function carregar() {
     const r = await fetch('/api/whatsapp/numeros');
@@ -78,16 +79,25 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
   }
 
   const prov = (id: string) => provedores.find((p) => p.id === id);
-  const novo = (): Form => ({ nome: '', cor: CORES[numeros.length % CORES.length], provedor: 'baileys', config: {}, respostaAutomatica: true, assinar: false });
+  // Quem é recomendado vem primeiro (hoje, o QR Code pela WuzAPI).
+  const provedorPadrao = provedores.find((p) => p.recomendado)?.id || provedores[0]?.id || 'wuzapi';
+  const novo = (): Form => ({ nome: '', cor: CORES[numeros.length % CORES.length], provedor: provedorPadrao, config: {}, respostaAutomatica: true, assinar: false });
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
     const corpo = { nome: form.nome, cor: form.cor, provedor: form.provedor, config: form.config, respostaAutomatica: form.respostaAutomatica, assinar: form.assinar };
     const ok = await agir(async () => {
-      const r = form.id ? await chamarRede(`/api/whatsapp/numeros/${form.id}`, 'PATCH', corpo) : await chamarRede<{ numero: Numero }>('/api/whatsapp/numeros', 'POST', corpo);
-      // Número novo por QR: já começa a conectar para mostrar o QR.
-      if (!form.id && form.provedor === 'baileys') await chamarRede(`/api/whatsapp/numeros/${(r as { numero: Numero }).numero.id}/conectar`, 'POST');
+      const r = form.id ? await chamarRede<{ aviso?: string }>(`/api/whatsapp/numeros/${form.id}`, 'PATCH', corpo) : await chamarRede<{ numero: Numero }>('/api/whatsapp/numeros', 'POST', corpo);
+      if ((r as { aviso?: string }).aviso) onToast((r as { aviso?: string }).aviso as string);
+      // Número novo por QR: já começa a conectar para mostrar o QR. O número já existe: se a conexão falhar, o aviso aparece e dá para tentar de novo.
+      if (!form.id && provForm?.qr) {
+        try {
+          await chamarRede(`/api/whatsapp/numeros/${(r as { numero: Numero }).numero.id}/conectar`, 'POST');
+        } catch (e) {
+          onToast(`Número criado, mas não conectou: ${(e as Error).message}`);
+        }
+      }
     }, form.id ? 'Número atualizado.' : 'Número criado.');
     if (ok) setForm(null);
   }
@@ -154,7 +164,10 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
                 onClick={() => setForm({ ...form, provedor: p.id, config: p.id === form.provedor ? form.config : {} })}
               >
                 <strong>{p.nome}</strong>
-                <small>{p.qr ? 'Lê o QR com o celular' : p.oficial ? 'API oficial' : 'Por API'}</small>
+                <small>
+                  {p.qr ? 'Lê o QR com o celular' : p.oficial ? 'API oficial' : 'Por API'}
+                  {p.recomendado ? ' · recomendado' : ''}
+                </small>
               </button>
             ))}
           </div>
@@ -222,7 +235,7 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
       ) : (
         <ul className="wa-lista">
           {numeros.map((n) => {
-            const viaQr = n.provedor === 'baileys';
+            const viaQr = Boolean(prov(n.provedor)?.qr);
             return (
               <li key={n.id} className="wa-numero" style={{ '--wa-cor': n.cor } as React.CSSProperties}>
                 <div className="wa-numero-topo">
@@ -279,6 +292,21 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
                       <PowerOff size={14} /> Desconectar
                     </button>
                   ))}
+                  {n.provedor === 'wuzapi' && (n.status === 'connected' || n.sessaoSalva) && (
+                    <button
+                      className={`btn ${confirmarDesvinculo === n.id ? 'btn-perigo' : 'btn-quieto'}`}
+                      type="button"
+                      disabled={ocupado}
+                      title="Tira o aparelho do WhatsApp: para voltar, será preciso ler um QR novo."
+                      onClick={() => {
+                        if (confirmarDesvinculo !== n.id) return setConfirmarDesvinculo(n.id);
+                        setConfirmarDesvinculo(null);
+                        agir(() => chamarRede(`/api/whatsapp/numeros/${n.id}/desconectar`, 'POST', { apagarSessao: true }), `${n.nome} desvinculado do celular.`);
+                      }}
+                    >
+                      <Link2Off size={14} /> {confirmarDesvinculo === n.id ? 'Confirmar desvínculo' : 'Desvincular aparelho'}
+                    </button>
+                  )}
                   <button
                     className="btn btn-quieto"
                     type="button"

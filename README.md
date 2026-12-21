@@ -102,18 +102,18 @@ CRM universal para WhatsApp e operação comercial. Reúne atendimento, vendas, 
 - **Rastreamento e atribuição:** links e eventos com origem, UTM e identificadores de anúncios, touchpoints de contatos, importação de relatórios e reconciliação de conversões.
 - **Indicadores unificados:** dashboard e contadores dos módulos calculados a partir das mesmas fontes do backend, com atualização entre módulos sem recarregar a página.
 - **Respostas automáticas:** boas-vindas, fora do horário, palavras-chave e IA como reserva.
-- **Conexões e extensibilidade:** WhatsApp via Baileys (QR) ou API oficial da Meta, provedores de IA com chave própria (BYOK), APIs públicas, voz, MCP e integrações configuradas no sistema.
+- **Conexões e extensibilidade:** WhatsApp por QR Code (WuzAPI) ou API oficial da Meta, provedores de IA com chave própria (BYOK), APIs públicas, voz, MCP e integrações configuradas no sistema.
 
 ## WhatsApp
 
-Duas formas de conectar, em **Configurações → Conexões**:
+Cada número da unidade escolhe como conecta, em **Configurações → Conexões → WhatsApp**:
 
 | Modo | Como funciona | Quando usar |
 | --- | --- | --- |
-| **QR Code (Baileys) — não oficial** | Pareia um número comum lendo o QR, igual ao WhatsApp Web. A sessão fica em `data/baileys-auth/`. Reconecta sozinho se a conexão cair (inclusive o reinício que o WhatsApp pede logo depois da leitura do QR). | Começar rápido, sem conta Meta. |
+| **QR Code (WuzAPI) — não oficial, recomendado** | Pareia um número comum lendo o QR, igual ao WhatsApp Web, pelo gateway WuzAPI (container na mesma rede do ZapFlow; a sessão fica nele). O ZapFlow registra sozinho o webhook do número (`/api/whatsapp/webhook/wuzapi?n=&token=`, assinado com HMAC) e retoma a conexão ao subir. Campos: URL da WuzAPI (padrão `http://wuzapi:8080`), token da instância, segredo HMAC (gerado se vazio) e URL do ZapFlow vista pela WuzAPI (padrão `http://zapflow:4180`). | Começar rápido, sem conta Meta. |
 | **API oficial (Meta Cloud API)** | Envio via `graph.facebook.com/v21.0/{phone-number-id}/messages`. Webhook em `/api/whatsapp/webhook` (verificação `hub.verify_token` + assinatura `X-Hub-Signature-256` conferida sobre o corpo cru). | Operação com número verificado. |
 
-> ⚠️ **Baileys não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta: disparo em massa ou automação agressiva pode bloquear o número. Para CRM em produção use a API oficial; o QR serve para testar ou para volume baixo num número secundário.
+> ⚠️ **O QR Code não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta: disparo em massa ou automação agressiva pode bloquear o número. Para CRM em produção use a API oficial; o QR serve para testar ou para volume baixo num número secundário.
 
 O mesmo webhook aceita payloads de Evolution, Z-API, UAZAPI e WAHA.
 
@@ -159,7 +159,7 @@ O financeiro separa valores recebidos, faturados, em aberto e despesas pagas. O 
 - **Interface:** React 19, TypeScript, Vite e `@xyflow/react`.
 - **Servidor:** Node.js, Express 5 e módulos ES.
 - **Persistência:** SQLite local, com inicialização e evolução das tabelas pelo servidor.
-- **Integrações:** Baileys, Meta WhatsApp Cloud API, Google Calendar API, provedores BYOK, APIs públicas e endpoint MCP JSON-RPC.
+- **Integrações:** WuzAPI, Meta WhatsApp Cloud API, Google Calendar API, provedores BYOK, APIs públicas e endpoint MCP JSON-RPC.
 
 ## Requisitos
 
@@ -309,7 +309,9 @@ NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-finance-3.0.mjs
 
 ```text
 server/                 API, SQLite, regras de negócio e integrações
-server/baileys.mjs      Conexão WhatsApp por QR Code
+server/baileys.mjs      Funções de sempre do WhatsApp (enviar, status) por cima dos números
+server/wa-wuzapi.mjs    Número por QR Code via WuzAPI (webhook por número, envio, retomada)
+server/providers/wuzapi Protocolo da WuzAPI (cliente, HMAC, parser, mídia, áudio)
 server/inbound.mjs      Entrada de mensagens + respostas automáticas
 server/whatsapp-dispatcher.mjs  API oficial da Meta e webhook
 server/intel/            Consulta, busca, memória, grafo e ferramentas

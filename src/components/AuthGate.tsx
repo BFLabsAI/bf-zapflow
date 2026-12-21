@@ -307,7 +307,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ initialized, onAuthenticated
                       <a href="/termos-de-uso.html" target="_blank" rel="noreferrer">
                         Termos de Uso
                       </a>
-                      . Sei que o WhatsApp por QR (Baileys) não é oficial e que cuido dos dados dos meus clientes (LGPD).
+                      . Sei que o WhatsApp por QR (WuzAPI) não é oficial e que cuido dos dados dos meus clientes (LGPD).
                     </span>
                   </label>
 
